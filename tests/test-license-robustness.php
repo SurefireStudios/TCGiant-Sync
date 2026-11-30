@@ -301,10 +301,13 @@ function fresh( array $over = array() ) {
 		$h->setAccessible( true );
 	}
 	$h->setValue( null, array() );
+	// The renewal date stored, kept for the checks that it is left as it was:
+	// recomputing it later can land a second on (a one-second race).
+	$GLOBALS['FRESH_EXPIRES'] = iso( $now + 200 * DAY_IN_SECONDS );
 	update_option( OPT, array_merge( array(
 		'key' => KEY, 'status' => 'active', 'instance_id' => INST,
 		'customer_name' => 'A Customer', 'customer_email' => 'a@example.com',
-		'variant' => 'annual', 'expires_at' => iso( $now + 200 * DAY_IN_SECONDS ),
+		'variant' => 'annual', 'expires_at' => $GLOBALS['FRESH_EXPIRES'],
 		'activated_at' => '2026-01-01 00:00:00',
 		'checked_at' => $now - 3600, 'valid_at' => $now - 3600, 'asked_at' => $now - 3600, 'next_check' => $now + 23 * 3600,
 	), $over ) );
@@ -416,7 +419,7 @@ echo "\n   What a valid answer re-reads, and keeps\n";
 fresh( array( 'variant' => 'annual' ) );
 ask( reply( 200, valid_body( array( 'meta' => array( 'variant_name' => 'Pro Monthly' ) ) ) ) );
 check( 'the plan, re-read', data()['variant'], 'monthly' );
-check( '  a renewal date not offered keeps the one stored', data()['expires_at'], iso( time() + 200 * DAY_IN_SECONDS ) );
+check( '  a renewal date not offered keeps the one stored', data()['expires_at'], $FRESH_EXPIRES );
 $renews = iso( time() + 30 * DAY_IN_SECONDS );
 ask( reply( 200, valid_body( array( 'license_key' => array( 'expires_at' => $renews ) ) ) ) );
 check( '  one offered is stored', data()['expires_at'], $renews );
@@ -429,7 +432,7 @@ fresh();
 ask( reply( 200, array( 'valid' => false, 'error' => 'This license key has expired.', 'license_key' => array( 'status' => 'expired' ), 'meta' => null ) ) );
 check( 'status "expired", Lemon Squeezy\'s words kept', array( data()['status'], data()['ls_error'] ), array( 'expired', 'This license key has expired.' ) );
 check( '  logged once, naming what it said', lines(), array( 'Licence: Lemon Squeezy says this licence is not valid (HTTP 200: This license key has expired., the key expired), so the site is on the free tier: new eBay listings are held back from import, and products already imported keep syncing. It is checked again every 6 hours, so a renewal brings Pro back.' ) );
-check( '  the plan and the date are left as they were', array( data()['variant'], data()['expires_at'] ), array( 'annual', iso( time() + 200 * DAY_IN_SECONDS ) ) );
+check( '  the plan and the date are left as they were', array( data()['variant'], data()['expires_at'] ), array( 'annual', $FRESH_EXPIRES ) );
 
 // =======================================================================================
 echo "\nUNCLEAR ANSWERS: AN HOUR, BACKING OFF TO 6, AND ONE LOG LINE A RUN\n" . str_repeat( '=', 140 ) . "\n";
@@ -1162,7 +1165,7 @@ check( '  the next try 6 hours on (a key not valid)', (int) round( ( table()['ne
 fresh( array( 'variant' => 'annual' ) );
 $OPTIONS[ OPT ] = array_merge( data(), array( 'variant' => 'monthly', 'expires_at' => iso( time() + 20 * DAY_IN_SECONDS ) ) );
 ask( reply( 500, '' ) );
-check( 'an unclear answer never changes the plan or the date', array( table()['variant'], table()['expires_at'], table()['status'] ), array( 'annual', iso( time() + 200 * DAY_IN_SECONDS ), 'active' ) );
+check( 'an unclear answer never changes the plan or the date', array( table()['variant'], table()['expires_at'], table()['status'] ), array( 'annual', $FRESH_EXPIRES, 'active' ) );
 
 fresh( array( 'status' => 'expired', 'ls_status' => 'expired' ) );
 $OPTIONS[ OPT ] = data();

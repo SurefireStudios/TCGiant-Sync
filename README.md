@@ -146,6 +146,7 @@ Nothing changes until you choose a template: the default is **None**, the plain 
 | Respects the daily eBay call allowance all TCGiant shops share: past 80% of it, hand edits and imports wait until just after midnight UTC; bulk pushes are limited to 2,000 products a day by default | ✅ |
 | Keeps your site to its own daily share of eBay calls: once it is used, syncs, scans, look-ups and relists wait until 00:00 UTC, while sales still reach eBay | ✅ |
 | **Emergency Stop** cancels the sync's pending jobs; **Resume Import** carries a stopped full sync on from where it stopped | ✅ |
+| **A newer version said on TCGiant Sync's own pages** (3.47.0): "TCGiant Sync 3.48.0 is out. You're on 3.47.0.", with **Update now** and **What's new**, once WordPress knows of it; each person can hide it until the next version. **Turn on automatic updates** (in the notice and Settings, off unless you turn it on) is WordPress's own setting: each new release installs itself as it comes out, and it can be turned off there or on the Plugins page. The dashboard's System Health shows the version. Only a published release is ever offered. Nothing is sent anywhere | ✅ |
 
 ### Everywhere
 

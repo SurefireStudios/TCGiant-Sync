@@ -115,6 +115,9 @@ final class TCGiant_Sync {
 		// Initialize Admin.
 		if ( is_admin() ) {
 			TCGiant_Sync_Admin::instance();
+			// A newer TCGiant Sync on its own pages, and one-click automatic
+			// updates (3.47.0): read from what WordPress already knows.
+			TCGiant_Sync_Updates::register_admin();
 			// The eBay price fields on products and variations (3.29.0).
 			TCGiant_Sync_Ebay_Price::register_admin();
 			// And their product identifiers (3.30.3).

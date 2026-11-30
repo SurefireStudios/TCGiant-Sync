@@ -482,6 +482,14 @@ $is_custom_cat = $current_category !== '' && ! array_key_exists( $current_catego
 		</div>
 	</div>
 
+	<?php
+	// Plugin updates (3.47.0): the version, any newer one WordPress knows, and
+	// the automatic-updates switch - its own form, outside the settings forms.
+	if ( class_exists( 'TCGiant_Sync_Updates' ) ) {
+		TCGiant_Sync_Updates::render_settings_card();
+	}
+	?>
+
 	<!-- ─── SETTINGS FORM ─── -->
 	<div class="tc-row-2col">
 		<div class="tc-card">

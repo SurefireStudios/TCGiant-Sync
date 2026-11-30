@@ -4,7 +4,7 @@ Tags: ebay, woocommerce, sync, inventory, tcg
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 3.46.0
+Stable tag: 3.47.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -148,6 +148,13 @@ TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It
 7. Category auto-suggestion pills from product title.
 
 == Changelog ==
+
+= 3.47.0 - 2026-11-30 =
+* NEW: TCGiant Sync's own pages say when a newer version is out - "TCGiant Sync 3.48.0 is out. You're on 3.47.0." - with Update now (WordPress's own update, for those who can update plugins) and What's new (the release notes). It shows only once WordPress already knows of the newer version, the same news the Plugins page has, and each person can hide it until the next version.
+* NEW: Turn on automatic updates, in that notice and in Settings (a Plugin updates card under the eBay connection and licence): off unless you turn it on. When on, WordPress installs each new TCGiant Sync release by itself as it comes out, as it does for any plugin you turn automatic updates on for. It is WordPress's own setting, the one the Plugins page's "Enable auto-updates" link sets, so you can turn it off there or in Settings.
+* NEW: The dashboard's System Health shows the plugin's version: "3.47.0, no newer version known", or "3.47.0, 3.48.0 available". WordPress checks about twice a day, and a check can fail, so it never says "up to date".
+* CHANGE: Only a published release is ever offered as an update. Before, when GitHub could not be asked for the latest release, the newest tag or the main branch itself could be offered; now nothing is offered until the next check that works.
+* NOTE: All of it reads what WordPress already knows, so nothing is sent anywhere: no request to GitHub or eBay is added, except What's new, which fetches the release notes from GitHub when you click it, as the Plugins page's View details does; the update checks themselves are as before. A release that needs a newer PHP or WordPress than your site has is said, without Update now. On a multisite network only a super admin is told, and automatic updates are set in Network Admin, Plugins, as WordPress does.
 
 = 3.46.0 - 2026-11-25 =
 * NEW: "When you end a listing on eBay, set its website stock to 0?" (Settings, with "Remove products when their eBay listing sells out?"), No unless you choose Yes. With Yes, a listing you end yourself on eBay - in Seller Hub, or with another tool - while your website still has stock has its website stock set to 0 when the sync brings the end in, so it stops selling on your website too. eBay's own reason for the end decides: never an eBay sale (even one that ended a listing with units left), never a listing TCGiant Sync ends itself (at 0, or with End Listing here), and only listings you end after choosing Yes - nothing that ended before is changed. Once a listing, and never stock added back after you end it: raise the stock after the end and it is not set to 0 (when the sync brings the end in it still lowers the stock to what eBay had left unsold, as before); raise it after the sync set it to 0 and it stays. For a variable product, a raise of any one of its stocks on the listing keeps all of them from being set to 0. Nothing is sent to eBay. A variable product's variations on the listing go to 0 too, and its shared stock, with every variation that sells from it; a variation that keeps its own stock and is not on the listing, or that you disabled, keeps it. With "Keep back from eBay" or "Show at most on eBay", the stock kept back goes to 0 as well. If you end a listing to list it again (Sell Similar, or a new format), its website stock may go to 0 until the sync imports the new listing: matched to the product by SKU, the product then takes the new listing's stock.
@@ -1762,6 +1769,9 @@ TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It
 * Marketplace Account Deletion notification support.
 
 == Upgrade Notice ==
+
+= 3.47.0 =
+TCGiant Sync's pages now say when a newer version is out, with Update now and What's new, and Settings can turn on automatic updates - off unless you turn them on.
 
 = 3.46.0 =
 New: "When you end a listing on eBay, set its website stock to 0?" (Settings), for a shop that ends listings on eBay and wants them off its website too. It is No, so nothing changes until you choose Yes.

@@ -26,6 +26,11 @@ $export_state     = TCGiant_Sync_Exporter::get_export_state();
 // whether Resume Import has a sync to carry on - see screen_progress().
 $tc_screen        = TCGiant_Sync_Importer::screen_progress( $sync_state );
 $tc_resumable     = $tc_screen['can_resume'] && 'rate_limited' !== $sync_state['status'];
+// The plugin's own version, and whether WordPress knows a newer one (3.47.0):
+// read from what the update checker already put in update_plugins, no request.
+if ( class_exists( 'TCGiant_Sync_Updates' ) ) {
+	$health['plugin_version'] = TCGiant_Sync_Updates::health_row();
+}
 
 if ( empty( $settings['redirect_uri'] ) ) {
 	$settings['redirect_uri'] = admin_url( 'admin.php?page=tcgiant-sync' );

@@ -89,8 +89,9 @@ require __DIR__ . '/support/prune-world.php';
 TCGiant_Sync_Importer::$page_pause = 0;
 
 $LOCK  = sys_get_temp_dir() . '/tcgiant_sync.lock';
-$SHIFT = 0; // Seconds the memory's clock is ahead of the real one.
-TCGiant_Sync_Category_Memory::$clock = function () { return time() + (int) $GLOBALS['SHIFT']; };
+$SHIFT  = 0; // Seconds the memory's clock is ahead of the real one.
+$FROZEN = null; // When set, the memory's clock reads exactly this: a check at a one-second boundary cannot be moved by a real second ticking between learning and checking.
+TCGiant_Sync_Category_Memory::$clock = function () { return null !== $GLOBALS['FROZEN'] ? (int) $GLOBALS['FROZEN'] : time() + (int) $GLOBALS['SHIFT']; };
 
 const DAY = 86400;
 
@@ -134,6 +135,7 @@ function shop( array $settings ) {
 	$GLOBALS['ON_UPDATE']  = null;
 	$GLOBALS['CAN_IMPORT'] = true;
 	$GLOBALS['SHIFT']      = 0;
+	$GLOBALS['FROZEN']     = null;
 	$GLOBALS['NOTOPTIONS'] = array();
 	// A cache delete reads the table again, as WordPress's does.
 	$GLOBALS['CACHE_READS_TABLE'] = true;
@@ -464,16 +466,17 @@ check( 'learnt 8 days and a second ago: fresh since 3.30.1, no GetItem', get_ite
 $SHIFT = 30 * DAY;
 delta( array( bare( D ) ) );
 check( 'learnt 30 days ago - its next monthly renewal: still fresh, no GetItem', get_items(), array() );
-$SHIFT = 35 * DAY;
+$FROZEN = learnt_at( D ) + 35 * DAY; // to the second, whatever the real clock does meanwhile
 delta( array( bare( D ) ) );
 check( 'learnt exactly 35 days ago: still fresh, no GetItem', get_items(), array() );
-$SHIFT = 35 * DAY + 1;
+$FROZEN = learnt_at( D ) + 35 * DAY + 1;
 delta( array( bare( D ) ) );
 check( 'learnt 35 days and a second ago: stale, one GetItem', get_items(), array( D ) );
 check( '  FRESH_SECONDS is 35 days', TCGiant_Sync_Category_Memory::FRESH_SECONDS, 35 * DAY );
 check( '  skipped after it as before', saved_ids(), array() );
 delta( array( bare( D ) ) );
 check( '  and learnt afresh by it', get_items(), array() );
+$FROZEN = null;
 
 echo "\n   A time learnt ahead of the clock\n";
 shop( $STORE_111 );
