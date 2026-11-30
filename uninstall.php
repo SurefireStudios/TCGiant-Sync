@@ -80,6 +80,7 @@ if ( function_exists( 'as_unschedule_all_actions' ) ) {
 		'tcgiant_sync_filterable_count',   // Filterable item specifics' count, 3.35.0.
 		'tcgiant_sync_feedback_run',       // Feedback for eBay buyers, 3.37.0.
 		'tcgiant_sync_refund_sweep',       // eBay's refunds recorded on their orders, 3.37.0.
+		'tcgiant_sync_mad_resume',         // An eBay account deletion's removal finished later, 3.48.0.
 
 		// The exporter's queue. This was listed as tcgiant_sync_push_product,
 		// which is not a hook this plugin has ever registered, so queued pushes
@@ -312,6 +313,8 @@ foreach ( $tcgiant_options as $tcgiant_option ) {
 // The feedback and refunds follow-through recorded on orders - each line's
 // _tcgiant_ebay_feedback, each order's _tcgiant_ebay_refunds and each
 // refund's _tcgiant_ebay_refund_key - are the shop's order data, and stay.
+// The order IDs an eBay account deletion's removal has left for its resume
+// (3.48.0, tcgiant_sync_mad_left_<key>) use dynamic names too, and go.
 // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 $wpdb->query(
 	"DELETE FROM {$wpdb->options}
@@ -329,6 +332,7 @@ $wpdb->query(
 	    OR option_name LIKE 'tcgiant_sync_tpl_resend_lock_%'
 	    OR option_name LIKE 'tcgiant_sync_filterable_lock_%'
 	    OR option_name LIKE 'tcgiant_sync_followthrough_lock_%'
+	    OR option_name LIKE 'tcgiant_sync_mad_left_%'
 	    OR option_name LIKE '_transient_tcgiant_api_calls_%'
 	    OR option_name LIKE '_transient_timeout_tcgiant_api_calls_%'"
 );

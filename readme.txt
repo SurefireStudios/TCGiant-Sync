@@ -4,7 +4,7 @@ Tags: ebay, woocommerce, sync, inventory, tcg
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 3.47.0
+Stable tag: 3.48.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -148,6 +148,12 @@ TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It
 7. Category auto-suggestion pills from product title.
 
 == Changelog ==
+
+= 3.48.0 - 2026-11-30 =
+* FIX: When an eBay buyer closes their eBay account, eBay sends every shop a notice, and a shop must then remove that buyer's personal data. TCGiant Sync looked the buyer up by the wrong name, so it very probably never found one: it now finds the orders imported from that buyer by their eBay username. It also passed over any notice that came within 30 seconds of the one before, and eBay sends them in bunches: every notice is now checked.
+* FIX: What it removes is now everything personal on those orders, by WooCommerce's own eraser (the one behind Tools > Erase Personal Data): the billing and shipping names, companies, addresses, states, countries, phones and email, the IP address, the link to a customer account, the buyer's eBay name and the customer's note. The items, totals, taxes, status and eBay order ID stay, for your books, with a note saying why the rest went; as the state and country go, reports by region no longer count those orders. The log says which orders it is removing the data from before it starts and how many it did after - never the buyer - whatever your Log Detail, and so does WooCommerce's own log (WooCommerce > Status > Logs). A removal cut off part-way, by a host's time limit say, is finished a few minutes later.
+* NOTE: WooCommerce's own data removal also deletes the order's notes: every note on those orders goes, your own included (tracking, refunds, anything you wrote), and WooCommerce's "Personal data removed." and TCGiant Sync's own note take their place.
+* NOTE: A shop with no orders imported from eBay looks nothing up: it checks for them at most once an hour. A notice for a buyer you never sold to costs one quick lookup. eBay's "Send Test Notification" (in eBay's developer portal) removes nothing: the log says "eBay's test deletion notice reached this shop". The warning that this shop has no key for the notices (reconnect eBay to get one) is now written at most once an hour.
 
 = 3.47.0 - 2026-11-30 =
 * NEW: TCGiant Sync's own pages say when a newer version is out - "TCGiant Sync 3.48.0 is out. You're on 3.47.0." - with Update now (WordPress's own update, for those who can update plugins) and What's new (the release notes). It shows only once WordPress already knows of the newer version, the same news the Plugins page has, and each person can hide it until the next version.
@@ -1769,6 +1775,9 @@ TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It
 * Marketplace Account Deletion notification support.
 
 == Upgrade Notice ==
+
+= 3.48.0 =
+When an eBay buyer closes their eBay account, the orders imported from them now really have their personal data removed, as eBay requires - every note on those orders too, your own included; the items, totals and status stay. Nothing to set.
 
 = 3.47.0 =
 TCGiant Sync's pages now say when a newer version is out, with Update now and What's new, and Settings can turn on automatic updates - off unless you turn them on.

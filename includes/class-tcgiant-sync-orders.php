@@ -1160,6 +1160,12 @@ class TCGiant_Sync_Orders {
 
 			$wc_order->save();
 
+			// An eBay buyer's name is on an order now: eBay's account deletion
+			// notices are looked for again here (3.48.0).
+			if ( class_exists( 'TCGiant_Sync_Webhooks' ) ) {
+				TCGiant_Sync_Webhooks::buyer_saved();
+			}
+
 			TCGiant_Sync_Logger::log( sprintf(
 				'Order Import: Created WC Order #%d from eBay Order %s ($%s)',
 				$wc_order->get_id(), $order_id, number_format( $total, 2 )

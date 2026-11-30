@@ -138,6 +138,7 @@ add_action   tcgiant_sync_import_orders => import_recent_orders
 add_action   tcgiant_sync_license_check => run_check
 add_action   tcgiant_sync_limit_replay => replay
 add_action   tcgiant_sync_localize_images => process_batch
+add_action   tcgiant_sync_mad_resume => resume
 add_action   tcgiant_sync_own_photos => run_heal
 add_action   tcgiant_sync_photo_cleanup => process_queue
 add_action   tcgiant_sync_poll_ebay_cron => ping_telemetry
@@ -277,6 +278,7 @@ schedule     tcgiant_sync_import_orders
 schedule     tcgiant_sync_license_check
 schedule     tcgiant_sync_limit_replay
 schedule     tcgiant_sync_localize_images
+schedule     tcgiant_sync_mad_resume
 schedule     tcgiant_sync_own_photos
 schedule     tcgiant_sync_photo_cleanup
 schedule     tcgiant_sync_poll_ebay_cron
