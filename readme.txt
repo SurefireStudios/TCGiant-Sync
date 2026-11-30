@@ -4,7 +4,7 @@ Tags: ebay, woocommerce, sync, inventory, tcg
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 3.49.0
+Stable tag: 3.49.1
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -148,6 +148,10 @@ TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It
 7. Category auto-suggestion pills from product title.
 
 == Changelog ==
+
+= 3.49.1 - 2026-11-30 =
+* FIX: An order whose buyer closed their eBay account stays erased. When feedback for an order was still waiting to go and the buyer's personal data was removed meanwhile (3.48.0), the note TCGiant Sync added when the feedback went named the buyer's eBay username again. The feedback note now names the eBay order, never the buyer - "TCGiant Sync left positive feedback on eBay for the buyer of eBay order ..." - and so does its log line. No note or log line of the feedback or refund parts names a buyer, an email or an address.
+* FIX: An order whose personal data has been removed - by eBay's account deletion, by WooCommerce's Tools > Erase Personal Data, or by its retention settings - now gets no feedback: it is not queued, feedback already waiting for it is let go with one log line naming the order, and nothing is sent to eBay or written on it for feedback. A refund made on eBay for such an order is still recorded on it, as on any order, so your books stay right: the refund and its note name the amounts and the order, never the buyer. Every other order gets its feedback and its refunds as before.
 
 = 3.49.0 - 2026-11-30 =
 * NEW: "Every 5 Minutes" (Settings, Auto-Sync Interval), for paid plans. The scheduled sync, which brings eBay's sales, ended listings and changes into WooCommerce, runs every 5 minutes, so a card sold on eBay comes off your website within about 5 minutes instead of 15. On the free plan it is shown but not offered, and a site that has it saved runs every 15 minutes.
@@ -1782,6 +1786,9 @@ TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It
 * Marketplace Account Deletion notification support.
 
 == Upgrade Notice ==
+
+= 3.49.1 =
+Feedback notes and log lines now name the eBay order, never the buyer, and an order whose personal data has been removed gets no feedback (a refund made on eBay is still recorded on it). Nothing to set.
 
 = 3.49.0 =
 New for paid plans: "Every 5 Minutes" (Settings, Auto-Sync Interval), so eBay sales reach your website within about 5 minutes. A quiet site needs a real server cron for it. Every other interval works as before.

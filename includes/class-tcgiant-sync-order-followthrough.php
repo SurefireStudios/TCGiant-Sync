@@ -65,6 +65,17 @@
  *   eBay order whatever the setting. One log line a day at most says an
  *   email was held back, naming it and the order, never the address.
  *
+ * - Erased orders (3.49.1). No note or log line here names the buyer - no
+ *   eBay name, email or address: an order is named by its WC and eBay
+ *   order IDs. An order whose personal data has been removed
+ *   (anonymised(): WooCommerce's eraser marks it, and 3.48.0's account
+ *   deletion removes data only through that eraser) gets no feedback: it
+ *   is not queued, and a run queued before the removal lets it go with one
+ *   log line by order ID and no eBay call, writing nothing on it. A refund
+ *   made on eBay is recorded on it as on any order (fix round 1): a refund,
+ *   its note and its record hold no personal data, and the order's books
+ *   stay right, as 3.48.0 keeps them.
+ *
  * Both respect the day's eBay calls: they wait while this site has used half
  * of its own allowance, while every shop together has less than a quarter
  * of the day's ceiling left, or while the day's figure is not known
@@ -218,6 +229,20 @@ class TCGiant_Sync_Order_Followthrough {
 
 	/** On each WooCommerce refund this records: the same reference, saved with it. */
 	const REFUND_KEY_META = '_tcgiant_ebay_refund_key';
+
+	/**
+	 * On an order whose personal data has been removed (3.49.1): WooCommerce's
+	 * own mark, which its eraser (WC_Privacy_Erasers::
+	 * remove_order_personal_data(), 'yes' at 11.2.2) sets and saves before it
+	 * deletes the order's notes - whether run from Tools > Erase Personal
+	 * Data, by its retention settings, or by 3.48.0's eBay account deletion,
+	 * which removes data only through it. WooCommerce's order query counts an
+	 * order anonymised by it.
+	 */
+	const ANONYMISED_META = '_anonymized';
+
+	/** Why an anonymised order has no feedback, in the log line that lets it go. */
+	const ANONYMISED_WHY = 'its personal data has been removed, so nothing is sent to eBay for it or written on it';
 
 	/** The outcomes after which a line is never sent feedback again. */
 	const DONE_STATES = array( 'left', 'already', 'late', 'gave_up' );
@@ -539,6 +564,13 @@ class TCGiant_Sync_Order_Followthrough {
 			return;
 		}
 
+		// An order whose personal data has been removed is never queued
+		// (3.49.1): one line, by order ID; nothing kept, no run asked for.
+		if ( self::anonymised( $order ) ) {
+			TCGiant_Sync_Logger::log( sprintf( 'Feedback: none left for WC Order #%d (eBay order %s): %s.', $id, $ebay_id, self::ANONYMISED_WHY ) );
+			return;
+		}
+
 		// A staging copy queues nothing (fix round 1): what it queued would
 		// wait, unsent, and a copy's database pushed to the live shop would
 		// send it - feedback for orders completed while testing. On a copy
@@ -815,12 +847,21 @@ class TCGiant_Sync_Order_Followthrough {
 	/**
 	 * Why an order here is to have no feedback, or '' when it may.
 	 *
+	 * An order whose personal data was removed after it was queued - a run
+	 * queued before the removal, run after it - is let go here, before any
+	 * eBay call (3.49.1): the caller's one log line, by order ID, then
+	 * nothing more for it.
+	 *
 	 * @param WC_Order|mixed $order The order, as wc_get_order() found it.
 	 * @return string
 	 */
 	private static function refused_here( $order ) {
 		if ( ! is_object( $order ) || ! method_exists( $order, 'get_status' ) || ! method_exists( $order, 'get_meta' ) || 'ebay' !== $order->get_meta( '_ebay_order_source' ) ) {
 			return 'it is no longer here';
+		}
+
+		if ( self::anonymised( $order ) ) {
+			return self::ANONYMISED_WHY;
 		}
 
 		$status = (string) $order->get_status();
@@ -838,6 +879,26 @@ class TCGiant_Sync_Order_Followthrough {
 		}
 
 		return '';
+	}
+
+	/**
+	 * Whether an order's personal data has been removed (3.49.1): it carries
+	 * WooCommerce's mark (ANONYMISED_META). Any value counts - WooCommerce
+	 * 11.2.2 writes 'yes', and nothing else writes the key. 3.48.0's eBay
+	 * account deletion leaves no mark of its own: it removes data only
+	 * through WooCommerce's eraser, which saves the mark before anything else
+	 * of the order is saved; an order it stopped before that save holds all
+	 * its data still, and its resume finishes it.
+	 *
+	 * @param WC_Order|mixed $order The order.
+	 * @return bool
+	 */
+	private static function anonymised( $order ) {
+		if ( ! is_object( $order ) || ! method_exists( $order, 'get_meta' ) ) {
+			return false;
+		}
+		$mark = $order->get_meta( self::ANONYMISED_META );
+		return ! empty( $mark );
 	}
 
 	/**
@@ -1114,8 +1175,8 @@ class TCGiant_Sync_Order_Followthrough {
 				self::save_record( $item, array( 'state' => 'left', 'tries' => $tries + 1, 'at' => time(), 'line' => $line ) );
 				$left++;
 				TCGiant_Sync_Logger::log( sprintf(
-					'Feedback: positive feedback left for eBay buyer %s on eBay order %s, line %s (WC Order #%d): "%s".',
-					$buyer, $ebay_id, $line, $id, $comment
+					'Feedback: positive feedback left on eBay order %s, line %s (WC Order #%d): "%s".',
+					$ebay_id, $line, $id, $comment
 				), 'success' );
 			} elseif ( 'already' === $outcome ) {
 				self::save_record( $item, array( 'state' => 'already', 'tries' => $tries + 1, 'at' => time(), 'line' => $line ) );
@@ -1149,11 +1210,12 @@ class TCGiant_Sync_Order_Followthrough {
 			}
 		}
 
+		// The note names the eBay order, never the buyer (3.49.1).
 		if ( $left > 0 && method_exists( $order, 'add_order_note' ) ) {
 			$order->add_order_note( sprintf(
-				/* translators: 1: the buyer's eBay user ID, 2: the comment, 3: how many lines */
-				__( 'TCGiant Sync left positive feedback on eBay for the buyer, %1$s: "%2$s" (%3$d line(s) of the order).', 'tcgiant-sync' ),
-				$buyer,
+				/* translators: 1: the eBay order ID, 2: the comment, 3: how many lines */
+				__( 'TCGiant Sync left positive feedback on eBay for the buyer of eBay order %1$s: "%2$s" (%3$d line(s) of the order).', 'tcgiant-sync' ),
+				$ebay_id,
 				$comment,
 				$left
 			) );
@@ -1633,7 +1695,9 @@ class TCGiant_Sync_Order_Followthrough {
 	 * its own - one given anyway must be a success. One not complete is left
 	 * until a later sweep finds it complete. Each is known by refund_key();
 	 * one already on the order - in REFUNDS_META, or on a refund carrying
-	 * the key - is never recorded again.
+	 * the key - is never recorded again. An order whose personal data has
+	 * been removed is no exception (3.49.1, fix round 1): the refund, its
+	 * note and its record name amounts, times and orders, never the buyer.
 	 *
 	 * @param WC_Order $order      The order here.
 	 * @param array    $ebay_order eBay's order.

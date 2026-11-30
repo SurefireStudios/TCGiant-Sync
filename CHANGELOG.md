@@ -11,6 +11,7 @@ This file exists so the repository has a changelog where people look for one. It
 
 | Version | Date | Headline |
 |---|---|---|
+| [3.49.1](https://github.com/SurefireStudios/TCGiant-Sync/releases/tag/v3.49.1) | 2026-11-30 | Order follow-through notes name the order, never the buyer; feedback is never left on an order whose buyer's data was removed; refunds are still recorded |
 | [3.49.0](https://github.com/SurefireStudios/TCGiant-Sync/releases/tag/v3.49.0) | 2026-11-30 | "Every 5 Minutes" Auto-Sync on paid plans, so eBay sales reach your website sooner; order import follows it; it slows to 15 by itself near the day's eBay call limit |
 | [3.48.0](https://github.com/SurefireStudios/TCGiant-Sync/releases/tag/v3.48.0) | 2026-11-30 | eBay account-deletion notices now find the buyer by username and remove their personal data from imported orders (the books stay); no notice is dropped; every removal is logged by order ID |
 | [3.47.0](https://github.com/SurefireStudios/TCGiant-Sync/releases/tag/v3.47.0) | 2026-11-30 | TCGiant's own pages say when a newer version is out, with Update now; optional one-click automatic updates (off by default); only a published release is ever offered |

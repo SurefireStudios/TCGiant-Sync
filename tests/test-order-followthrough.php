@@ -25,6 +25,17 @@
  * Byte-identity: the order import's GetOrders (CreateTime) and the tracking
  * push's CompleteSale, whatever the two settings say.
  *
+ * Erased orders (3.49.1): the feedback note and log line name the order,
+ * never the buyer, and no note or log line of the follow-through names a
+ * buyer, an email or an address, case by case; an order whose personal data
+ * has been removed - as WooCommerce 11.2.2's eraser and 3.48.0's account
+ * deletion leave it - is not queued, a run queued before the removal lets
+ * it go with one line by order ID and no eBay call, nothing written on it,
+ * the other orders of the run sent as before; a refund made on eBay is
+ * recorded on it as on any order (fix round 1), its notes and log lines
+ * naming no one, and the feedback queued for it before the removal still
+ * goes nowhere.
+ *
  * @package TCGiant_Sync
  */
 
@@ -170,7 +181,7 @@ check( '  GetOrders asks for the order by its ID, as the follow-up does', inner(
 check( '  CompleteSale carries FeedbackInfo and the line, nothing else', feedback_bodies(), array( fb_body( $line, 'happy_buyer' ) ) );
 check( '  the line item records it: left, one try, the line', array( fb_state( $o ), fb( $o )['tries'] ?? 0, fb( $o )['line'] ?? '' ), array( 'left', 1, $line ) );
 check( '  recorded before the call went (sending, then left)', array_map( function ( $w ) { return $w[0]['state'] ?? ''; }, $ITEM_WRITES ), array( 'sending', 'left' ) );
-check( '  one log line, and an order note', array( log_count( 'Feedback: positive feedback left for eBay buyer happy_buyer on eBay order 02-00001-00001' ), false !== strpos( (string) end( $o->notes ), 'positive feedback on eBay for the buyer, happy_buyer' ) ), array( 1, true ) );
+check( '  one log line, and an order note, each naming the order, never the buyer (3.49.1)', array( log_count( 'Feedback: positive feedback left on eBay order 02-00001-00001, line ' . $line . ' (WC Order #' . $o->get_id() . '): "Great buyer, thank you!".' ), (string) end( $o->notes ), logged( 'happy_buyer' ) ), array( 1, 'TCGiant Sync left positive feedback on eBay for the buyer of eBay order 02-00001-00001: "Great buyer, thank you!" (1 line(s) of the order).', false ) );
 check( '  the queue is empty, and no run left', array( get_option( $F::QUEUE_OPTION, null ), pending( $F::FEEDBACK_HOOK ) ), array( null, array() ) );
 reset_calls();
 run_import();
@@ -1064,6 +1075,266 @@ foreach ( array( array( 'off', '1' ), array( 'paid', '1' ), array( 'completed', 
 	$o->update_status( 'completed' );
 	check( 'feedback ' . $combo[0] . ', refunds ' . ( '1' === $combo[1] ? 'on' : 'off' ) . ': the import\'s GetOrders and the tracking CompleteSale are 729b184\'s', array( inner( 'GetOrders', $BODIES['GetOrders'][0] ) === import_body_729b184( $BODIES['GetOrders'][0] ), tracking_bodies() ), array( true, array( tracking_body_729b184( '30-00001-00001', '9400100000000000000000', 'USPS' ) ) ) );
 }
+
+echo "\n  Erased orders (3.49.1): notes and log lines name the order, never the buyer\n";
+
+/**
+ * An order as WooCommerce 11.2.2's eraser and 3.48.0's account deletion
+ * leave it: the buyer's eBay name gone, WooCommerce's mark, the email
+ * anonymised, every note replaced by the two removal notes.
+ */
+function tcg_erase( $o ) {
+	unset( $o->meta['_ebay_buyer_user_id'] );
+	$o->meta['_anonymized'] = 'yes';
+	$o->billing_email       = 'deleted@site.invalid';
+	$o->notes               = array( 'Personal data removed.', 'TCGiant Sync removed the buyer\'s personal data: eBay said the buyer closed their eBay account (eBay Marketplace Account Deletion). The items, totals, status and eBay order ID are kept.' );
+}
+
+/** The log lines and order notes that hold any of these words. */
+function tcg_named( array $words ) {
+	$hits = array();
+	foreach ( $GLOBALS['LOG'] as $entry ) {
+		foreach ( $words as $w ) {
+			if ( false !== stripos( $entry[1], $w ) ) {
+				$hits[] = 'log: ' . $entry[1];
+			}
+		}
+	}
+	foreach ( $GLOBALS['ORDERS'] as $order ) {
+		foreach ( $order->notes as $note ) {
+			foreach ( $words as $w ) {
+				if ( false !== stripos( $note, $w ) ) {
+					$hits[] = 'note #' . $order->get_id() . ': ' . $note;
+				}
+			}
+		}
+	}
+	return $hits;
+}
+
+// Every kind of line the follow-through writes, each case with a buyer of
+// its own, an email and eBay's shipping address (the world's Ann Buyer, 1
+// Main St, Springfield 62701): none of them in any note or log line.
+$tcg_hits = array();
+$tcg_said = array();
+$tcg_look = function ( array $who ) use ( &$tcg_hits ) {
+	$tcg_hits = array_merge( $tcg_hits, tcg_named( array_merge( $who, array( 'Ann Buyer', '1 Main St', 'Springfield', '62701' ) ) ) );
+};
+
+shop( array( 'feedback_buyers' => 'paid' ) );
+ebay( array( 'id' => '12-00001-00001', 'buyer' => 'quiet_buyer_a', 'email' => 'quiet.a@example.com', 'total' => 30, 'lines' => array( array( 'item' => '110000000001' ), array( 'item' => '110000000002' ), array( 'item' => '110000000003' ) ) ) );
+run_import();
+$o = wc_for( '12-00001-00001' );
+play_feedback();
+$tcg_said['left, three lines'] = array( log_count( 'Feedback: positive feedback left on eBay order 12-00001-00001, line ' ), (string) end( $o->notes ), count( feedback_bodies() ) );
+check( 'feedback left on three lines: three log lines and one note, by the eBay order; eBay is still sent the buyer, as before', array( $tcg_said['left, three lines'], feedback_bodies()[0] ?? '' ), array( array( 3, 'TCGiant Sync left positive feedback on eBay for the buyer of eBay order 12-00001-00001: "Great buyer, thank you!" (3 line(s) of the order).', 3 ), fb_body( $EBAY['12-00001-00001']['lines'][0]['line'], 'quiet_buyer_a' ) ) );
+apply_filters( 'woocommerce_email_enabled_customer_completed_order', true, $o, null );
+$tcg_said['an email held'] = logged( 'email for WC Order #' . $o->get_id() . ' (eBay order 12-00001-00001) was not sent to the buyer' );
+$tcg_look( array( 'quiet_buyer_a', 'quiet.a@example.com' ) );
+
+foreach ( array( 'already' => array( '834', 'duplicate feedback.' ), 'late' => array( '21916062', 'Cannot leave feedback after 60 days.' ) ) as $tcg_k => $tcg_ans ) {
+	shop( array( 'feedback_buyers' => 'completed' ) );
+	$o = stored_order( ebay( array( 'id' => '12-0000' . ( 'late' === $tcg_k ? '3' : '2' ) . '-00001', 'buyer' => 'quiet_buyer_' . $tcg_k ) ) );
+	$COMPLETE = array( $tcg_ans );
+	$o->update_status( 'completed' );
+	play_feedback();
+	$tcg_said[ $tcg_k ] = fb_state( $o ) === $tcg_k && count( $LOG ) > 0;
+	$tcg_look( array( 'quiet_buyer_' . $tcg_k ) );
+}
+
+shop( array( 'feedback_buyers' => 'completed' ) );
+$o = stored_order( ebay( array( 'id' => '12-00004-00001', 'buyer' => 'quiet_buyer_refused' ) ) );
+$COMPLETE = array( array( '368', 'Feedback function is temporarily unavailable.' ), array( '368', 'Feedback function is temporarily unavailable.' ), array( '368', 'Feedback function is temporarily unavailable.' ) );
+$o->update_status( 'completed' );
+play_feedback();
+make_due();
+play_feedback();
+make_due();
+play_feedback();
+$tcg_said['refused, then given up'] = logged( 'eBay refused feedback for eBay order 12-00004-00001' ) && 'gave_up' === fb_state( $o );
+$tcg_look( array( 'quiet_buyer_refused' ) );
+
+foreach ( array( 'Cancelled on eBay' => array( 'status' => 'Cancelled' ), 'a cancellation' => array( 'cancel' => 'CancelComplete' ), 'a refund on eBay' => array( 'refunds' => array( array( 'amount' => 5, 'time' => time() - 60 ) ) ), 'cancelled here' => array() ) as $tcg_k => $tcg_case ) {
+	shop( array( 'feedback_buyers' => 'completed' ) );
+	$o = stored_order( ebay( array_merge( array( 'id' => '12-' . substr( md5( $tcg_k ), 0, 5 ) . '-00001', 'buyer' => 'quiet_buyer_never' ), $tcg_case ) ) );
+	$o->update_status( 'completed' );
+	if ( 'cancelled here' === $tcg_k ) {
+		$o->status       = 'cancelled';
+		$o->saved_status = 'cancelled';
+	}
+	play_feedback();
+	$tcg_said[ 'never - ' . $tcg_k ] = logged( 'Feedback: none left for WC Order #' . $o->get_id() );
+	$tcg_look( array( 'quiet_buyer_never' ) );
+}
+
+shop( array( 'feedback_buyers' => 'completed' ) );
+$a = stored_order( ebay( array( 'id' => '12-00005-00001', 'buyer' => 'quiet_buyer_unread' ) ) );
+$b = stored_order( ebay( array( 'id' => '12-00006-00001', 'buyer' => 'quiet_buyer_hidden' ) ) );
+$EBAY_HIDE['12-00006-00001'] = true;
+$a->update_status( 'completed' );
+$b->update_status( 'completed' );
+$GETORDERS_FAIL = array( 'refuse', 'refuse', 'refuse' );
+for ( $tcg_i = 0; $tcg_i < 6; $tcg_i++ ) {
+	make_due();
+	play_feedback( 1 );
+}
+$tcg_said['reads refused, an order not returned'] = logged( 'refused 3 times to answer for eBay order 12-00005-00001' ) && logged( 'did not return eBay order 12-00006-00001' );
+$tcg_look( array( 'quiet_buyer_unread', 'quiet_buyer_hidden' ) );
+
+shop();
+$e1 = ebay( array( 'id' => '12-00007-00001', 'buyer' => 'quiet_buyer_r1', 'total' => 25.00, 'refunds' => array( array( 'amount' => 25.00, 'time' => time() - 3600 ) ) ) );
+$e2 = ebay( array( 'id' => '12-00008-00001', 'buyer' => 'quiet_buyer_r2', 'total' => 25.00, 'refunds' => array( array( 'amount' => 10.00, 'time' => time() - 3600, 'ref' => 'R-901' ) ) ) );
+$e3 = ebay( array( 'id' => '12-00009-00001', 'buyer' => 'quiet_buyer_r3', 'total' => 25.00, 'refunds' => array( array( 'amount' => 30.00, 'time' => time() - 3600 ) ) ) );
+$e4 = ebay( array( 'id' => '12-00010-00001', 'buyer' => 'quiet_buyer_r4', 'total' => 25.00, 'refunds' => array( array( 'amount' => 25.00, 'time' => time() - 3600 ) ) ) );
+stored_order( $e1 );
+stored_order( $e2 );
+stored_order( $e3, 'processing', 20.00 );
+$o = stored_order( $e4 );
+$o->refunds[] = new WC_Order_Refund( 60009 );
+$o->refunds[0]->amount = 25.0;
+run_import();
+play( $F::SWEEP_HOOK );
+$tcg_said['refunds: full, partial, capped, nothing left'] = array( log_count( 'Refund sweep: eBay\'s refund of ' ), log_count( 'nothing is left to refund on the order here' ), count( array_filter( $ORDERS, function ( $x ) { return false !== strpos( (string) end( $x->notes ), 'recorded a refund of' ); } ) ) );
+$tcg_look( array( 'quiet_buyer_r1', 'quiet_buyer_r2', 'quiet_buyer_r3', 'quiet_buyer_r4' ) );
+shop();
+stored_order( ebay( array( 'id' => '12-00011-00001', 'buyer' => 'quiet_buyer_r5', 'refunds' => array( array( 'amount' => 25.00, 'time' => time() - 600 ) ) ) ) );
+run_import();
+$REFUND_THROWS = true;
+play( $F::SWEEP_HOOK );
+$REFUND_THROWS = false;
+$tcg_said['a refund WooCommerce refused'] = logged( 'could not be recorded here' );
+$tcg_look( array( 'quiet_buyer_r5' ) );
+
+check( '  every kind of line was written', $tcg_said, array(
+	'left, three lines'                          => $tcg_said['left, three lines'],
+	'an email held'                              => true,
+	'already'                                    => true,
+	'late'                                       => true,
+	'refused, then given up'                     => true,
+	'never - Cancelled on eBay'                  => true,
+	'never - a cancellation'                     => true,
+	'never - a refund on eBay'                   => true,
+	'never - cancelled here'                     => true,
+	'reads refused, an order not returned'       => true,
+	'refunds: full, partial, capped, nothing left' => array( 3, 1, 3 ),
+	'a refund WooCommerce refused'               => true,
+) );
+check( '  and none of them, note or log line, names a buyer, an email or an address', $tcg_hits, array() );
+
+echo "\n  Erased orders (3.49.1): no feedback, nothing written\n";
+
+// A run queued before the removal, run after it: "When eBay says the order
+// is paid", queued as it arrived.
+shop( array( 'feedback_buyers' => 'paid' ) );
+ebay( array( 'id' => '13-00001-00001', 'buyer' => 'closing_buyer' ) );
+run_import();
+$o = wc_for( '13-00001-00001' );
+$tcg_queued = isset( get_option( $F::QUEUE_OPTION, array() )[ $o->get_id() ] ) && 1 === count( pending( $F::FEEDBACK_HOOK ) );
+tcg_erase( $o );
+$tcg_notes = $o->notes;
+reset_calls();
+$LOG         = array();
+$ITEM_WRITES = array();
+$tcg_runs    = play_feedback();
+$tcg_line    = 'Feedback: none left for WC Order #' . $o->get_id() . ' (eBay order 13-00001-00001): its personal data has been removed, so nothing is sent to eBay for it or written on it.';
+check( 'paid, queued, then erased; the queued run: no eBay call at all', array( $tcg_queued, $tcg_runs, $HTTP, calls( 'GetOrders' ), calls( 'CompleteSale' ) ), array( true, 1, 0, 0, 0 ) );
+check( '  nothing written on it: its notes as the removal left them, no line item meta', array( $o->notes === $tcg_notes, fb( $o ), $ITEM_WRITES, $o->get_meta( '_ebay_buyer_user_id' ) ), array( true, array(), array(), '' ) );
+check( '  one log line, by order ID, then nothing: let go, no run left', array( $LOG, get_option( $F::QUEUE_OPTION, null ), pending( $F::FEEDBACK_HOOK ) ), array( array( array( 'info', $tcg_line ) ), null, array() ) );
+check( '  the buyer named nowhere', tcg_named( array( 'closing_buyer' ) ), array() );
+
+// "When the order is marked Completed here": completed, then erased.
+shop( array( 'feedback_buyers' => 'completed' ) );
+$o = stored_order( ebay( array( 'id' => '13-00002-00001', 'buyer' => 'closing_buyer' ) ) );
+$o->update_status( 'completed' );
+tcg_erase( $o );
+reset_calls();
+$LOG = array();
+play_feedback();
+check( 'completed, queued, then erased: no call, one line by order ID, nothing written, let go', array( $HTTP, count( $LOG ), log_count( 'none left for WC Order #' . $o->get_id() . ' (eBay order 13-00002-00001): its personal data has been removed' ), count( $o->notes ), fb( $o ), get_option( $F::QUEUE_OPTION, null ) ), array( 0, 1, 1, 2, array(), null ) );
+
+// Erased first, then the trigger: never queued.
+shop( array( 'feedback_buyers' => 'completed' ) );
+$o = stored_order( ebay( array( 'id' => '13-00003-00001', 'buyer' => 'closing_buyer' ) ) );
+tcg_erase( $o );
+$o->update_status( 'completed' );
+check( 'erased, then marked Completed: not queued, no run asked for, one line by order ID', array( get_option( $F::QUEUE_OPTION, null ), pending( $F::FEEDBACK_HOOK ), array_values( array_filter( $LOG, function ( $l ) { return 0 === strpos( $l[1], 'Feedback' ); } ) ) ), array( null, array(), array( array( 'info', 'Feedback: none left for WC Order #' . $o->get_id() . ' (eBay order 13-00003-00001): its personal data has been removed, so nothing is sent to eBay for it or written on it.' ) ) ) );
+shop( array( 'feedback_buyers' => 'paid' ) );
+$o = stored_order( ebay( array( 'id' => '13-00004-00001', 'buyer' => 'closing_buyer' ) ) );
+tcg_erase( $o );
+$F::ebay_paid( $o );
+play_feedback();
+check( '  erased, then eBay says paid: not queued, nothing sent, one line', array( get_option( $F::QUEUE_OPTION, null ), $HTTP, count( $o->notes ), log_count( 'its personal data has been removed' ) ), array( null, 0, 2, 1 ) );
+
+// Two orders in one run, one erased: the other as before.
+shop( array( 'feedback_buyers' => 'completed' ) );
+$a = stored_order( ebay( array( 'id' => '13-00005-00001', 'buyer' => 'closing_buyer' ) ) );
+$b = stored_order( $tcg_eb = ebay( array( 'id' => '13-00006-00001', 'buyer' => 'staying_buyer' ) ) );
+$a->update_status( 'completed' );
+$b->update_status( 'completed' );
+tcg_erase( $a );
+reset_calls();
+play_feedback();
+check( 'one of two orders erased: the other read alone by its ID and sent its feedback, its note and line as before', array( substr_count( $BODIES['GetOrders'][0] ?? '', '<OrderID>' ), false !== strpos( $BODIES['GetOrders'][0] ?? '', '13-00006-00001' ), feedback_bodies(), fb_state( $b ), (string) end( $b->notes ) ), array( 1, true, array( fb_body( $tcg_eb['lines'][0]['line'], 'staying_buyer' ) ), 'left', 'TCGiant Sync left positive feedback on eBay for the buyer of eBay order 13-00006-00001: "Great buyer, thank you!" (1 line(s) of the order).' ) );
+check( '  and the erased one let go: one line, nothing written', array( log_count( 'none left for WC Order #' . $a->get_id() . ' ' ), count( $a->notes ), fb( $a ), get_option( $F::QUEUE_OPTION, null ) ), array( 1, 2, array(), null ) );
+
+// WooCommerce's mark is what counts, any value: an erasure stopped after
+// WooCommerce's save, before the name's own (3.48.0's resume finishes it),
+// is skipped; the name gone without the mark is not a removal.
+shop( array( 'feedback_buyers' => 'completed' ) );
+$a = stored_order( ebay( array( 'id' => '13-00007-00001', 'buyer' => 'closing_buyer' ) ) );
+$a->update_status( 'completed' );
+$a->meta['_anonymized'] = '1';
+$b = stored_order( ebay( array( 'id' => '13-00008-00001', 'buyer' => 'older_buyer' ) ) );
+$b->update_status( 'completed' );
+unset( $b->meta['_ebay_buyer_user_id'] );
+$b->meta['_anonymized'] = '';
+play_feedback();
+check( 'the mark with the buyer\'s name still there: skipped; the name gone without the mark: sent as before', array( fb_state( $a ), log_count( 'none left for WC Order #' . $a->get_id() . ' ' ), fb_state( $b ), calls( 'CompleteSale' ) ), array( '', 1, 'left', 1 ) );
+
+echo "\n  Erased orders (3.49.1, fix round 1): a refund is recorded as on any order; feedback still goes nowhere\n";
+
+// "When the order is marked Completed here": completed (its feedback
+// queued), then erased, then refunded on eBay twice; an ordinary order with
+// a refund on the same page.
+shop( array( 'feedback_buyers' => 'completed' ) );
+$a = stored_order( $tcg_ea = ebay( array( 'id' => '14-00001-00001', 'buyer' => 'closing_buyer', 'total' => 25.00, 'refunds' => array( array( 'amount' => 10.00, 'time' => time() - 3600, 'ref' => 'R-1' ), array( 'amount' => 15.00, 'time' => time() - 1800, 'ref' => 'R-2' ) ) ) ) );
+$b = stored_order( ebay( array( 'id' => '14-00002-00001', 'buyer' => 'staying_buyer', 'total' => 25.00, 'refunds' => array( array( 'amount' => 25.00, 'time' => time() - 3600 ) ) ) ) );
+$a->update_status( 'completed' );
+tcg_erase( $a );
+$tcg_notes = $a->notes;
+run_import();
+$LOG = array();
+play( $F::SWEEP_HOOK );
+$tcg_mine = array_values( array_filter( $REFUND_ARGS, function ( $r ) use ( $a ) { return $r['order_id'] === $a->get_id(); } ) );
+check( 'an erased order with two refunds on eBay: both recorded as on any order - no restock, no payment, Refunded, kept by eBay\'s references', array( count( $a->refunds ), array_column( $tcg_mine, 'amount' ), array_unique( array_column( $tcg_mine, 'restock_items' ) ), array_unique( array_column( $tcg_mine, 'refund_payment' ) ), $a->get_status(), array_keys( (array) $a->get_meta( $F::REFUNDS_META ) ) ), array( 2, array( 10.0, 15.0 ), array( false ), array( false ), 'refunded', array( 'ref:R-1', 'ref:R-2' ) ) );
+check( '  its notes: the removal\'s two, then one for each refund, naming no one', $a->notes, array_merge( $tcg_notes, array(
+	'TCGiant Sync recorded a refund of 10.00 made on eBay (eBay refunded 10.00 at ' . gmdate( 'Y-m-d H:i', $tcg_ea['refunds'][0]['time'] ) . ' UTC). Nothing was sent to eBay or the buyer, and no stock was changed.',
+	'TCGiant Sync recorded a refund of 15.00 made on eBay (eBay refunded 15.00 at ' . gmdate( 'Y-m-d H:i', $tcg_ea['refunds'][1]['time'] ) . ' UTC). Nothing was sent to eBay or the buyer, and no stock was changed.',
+) ) );
+check( '  a log line for each, by the orders; the buyer named nowhere; no email to the customer', array(
+	logged( 'Refund sweep: eBay\'s refund of 10.00 on eBay order 14-00001-00001 at ' . gmdate( 'Y-m-d H:i', $tcg_ea['refunds'][0]['time'] ) . ' UTC recorded on WC Order #' . $a->get_id() . ' as a refund of 10.00.' ),
+	logged( 'Refund sweep: eBay\'s refund of 15.00 on eBay order 14-00001-00001 at ' . gmdate( 'Y-m-d H:i', $tcg_ea['refunds'][1]['time'] ) . ' UTC recorded on WC Order #' . $a->get_id() . ' as a refund of 15.00; the order is now Refunded.' ),
+	tcg_named( array( 'closing_buyer', 'Ann Buyer', '1 Main St', 'Springfield', '62701' ) ),
+	array_column( $tcg_mine, 'reason' ),
+	$EMAILS,
+), array( true, true, array(), array( 'Refunded on eBay (reference R-1)', 'Refunded on eBay (reference R-2)' ), array() ) );
+check( '  the other order on the page recorded as before', array( $b->get_status(), count( $b->refunds ), logged( '2 of them imported here; 3 refund(s) recorded; 1 eBay call(s).' ) ), array( 'refunded', 1, true ) );
+reset_calls();
+$LOG         = array();
+$ITEM_WRITES = array();
+play_feedback();
+check( '  and the feedback queued for it before the removal still goes nowhere: no eBay call, one line by order ID, nothing written', array( $HTTP, array_values( array_filter( $LOG, function ( $l ) { return 0 === strpos( $l[1], 'Feedback' ); } ) ), count( $a->notes ), fb( $a ), $ITEM_WRITES, get_option( $F::QUEUE_OPTION, null ) ), array( 0, array( array( 'info', 'Feedback: none left for WC Order #' . $a->get_id() . ' (eBay order 14-00001-00001): its personal data has been removed, so nothing is sent to eBay for it or written on it.' ) ), 4, array(), array(), null ) );
+
+shop();
+$a = stored_order( ebay( array( 'id' => '14-00003-00001', 'buyer' => 'closing_buyer', 'total' => 25.00, 'refunds' => array( array( 'amount' => 25.00, 'time' => time() - 3600, 'ref' => 'R-3' ) ) ) ) );
+run_import();
+play( $F::SWEEP_HOOK );
+tcg_erase( $a );
+$EBAY['14-00003-00001']['mod'] = time() - 120;
+$OPTIONS[ $F::SWEEP_OPTION ]['last_end'] = time() - 7 * HOUR_IN_SECONDS;
+$LOG = array();
+play( $F::SWEEP_HOOK );
+check( 'recorded before the removal, read again after: nothing written, nothing said of it', array( count( $a->refunds ), count( $a->notes ), log_count( 'WC Order #' . $a->get_id() ) ), array( 1, 2, 0 ) );
 
 echo "\n  Leftovers\n";
 
