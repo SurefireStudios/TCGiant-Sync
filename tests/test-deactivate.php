@@ -34,6 +34,8 @@ $ACTIONS       = array();
 $CLEARED       = array();
 $DELETED       = array();
 $ON_DEACTIVATE = null;
+// A shop at "Every 5 minutes" (3.49.0 fix round 1): its options as WordPress keeps them.
+$OPTIONS       = array( 'tcgiant_sync_ebay_settings' => array( 'sync_interval' => 'tcgiant_5mins', 'access_token' => 'kept' ) );
 
 function plugin_dir_path( $file ) { return rtrim( str_replace( '\\', '/', dirname( $file ) ), '/' ) . '/'; }
 function plugin_dir_url( $file ) { return 'https://shop.example/wp-content/plugins/tcgiant-sync/'; }
@@ -43,6 +45,8 @@ function add_action( $hook, $callback, $priority = 10, $args = 1 ) { $GLOBALS['A
 function register_deactivation_hook( $file, $callback ) { $GLOBALS['ON_DEACTIVATE'] = $callback; }
 function wp_clear_scheduled_hook( $hook ) { $GLOBALS['CLEARED'][] = $hook; return 0; }
 function delete_option( $name ) { $GLOBALS['DELETED'][] = $name; return true; }
+function get_option( $name, $default = false ) { return array_key_exists( $name, $GLOBALS['OPTIONS'] ) ? $GLOBALS['OPTIONS'][ $name ] : $default; }
+function update_option( $name, $value, $autoload = null ) { $GLOBALS['OPTIONS'][ $name ] = $value; return true; }
 function esc_html_e( $text ) {}
 
 echo "\nDEACTIVATED WITH WOOCOMMERCE INACTIVE\n" . str_repeat( '=', 110 ) . "\n";
@@ -67,6 +71,7 @@ foreach ( array( 'tcgiant_sync_poll_ebay_cron', 'tcgiant_sync_scan_resume', 'tcg
 	check( "  and clears {$hook}", in_array( $hook, $CLEARED, true ), true );
 }
 check( '  and deletes the weekly full sync retry note (3.30.1)', in_array( 'tcgiant_sync_weekly_retry_since', $DELETED, true ), true );
+check( '  and stores "Every 5 minutes" as Every 15 Minutes, the mark to put it back a key of the settings, all else kept (3.49.0 fix rounds 1-2)', array( $OPTIONS['tcgiant_sync_ebay_settings'], array_key_exists( 'tcgiant_sync_five_minutes_restore', $OPTIONS ) ), array( array( 'sync_interval' => 'tcgiant_15mins', 'access_token' => 'kept', 'sync_interval_was' => 'tcgiant_5mins' ), false ) );
 
 // Every class the cron's deactivate() names must be one the hook loads: the
 // next one added there would otherwise bring the fatal back.

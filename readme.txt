@@ -4,7 +4,7 @@ Tags: ebay, woocommerce, sync, inventory, tcg
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 3.48.0
+Stable tag: 3.49.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -148,6 +148,13 @@ TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It
 7. Category auto-suggestion pills from product title.
 
 == Changelog ==
+
+= 3.49.0 - 2026-11-30 =
+* NEW: "Every 5 Minutes" (Settings, Auto-Sync Interval), for paid plans. The scheduled sync, which brings eBay's sales, ended listings and changes into WooCommerce, runs every 5 minutes, so a card sold on eBay comes off your website within about 5 minutes instead of 15. On the free plan it is shown but not offered, and a site that has it saved runs every 15 minutes.
+* NOTE: Order import follows it: with "Import eBay orders into WooCommerce?" on, eBay orders are imported every 5 minutes too, and every 15 at any other interval, as before. When the interval changes, order import keeps its next run; the sync starts again at once, as at any change of the interval (from Every 15 Minutes to Every 5 it keeps its next run too).
+* NOTE: WordPress runs its schedule only when someone visits your site, so a quiet site needs a real server cron, every 5 minutes, for this to happen: your host's cron calling wp-cron.php, or WP-CLI's "wp cron event run --due-now". It uses about 580 eBay calls a day, where Every 15 Minutes uses about 190 (with order import on; about half of each with it off), and up to 3 more for each eBay sale. Orders awaiting payment for over a day can double that, and each further 100 eBay orders a day adds about 290 (about 100 at Every 15 Minutes).
+* NOTE: Every call still meets the day's limits, as before: your site's own allowance, the 80% ceiling for every shop together, and eBay's own. When every shop's calls together come near that ceiling (75% of the day's limit), it runs every 15 minutes by itself, order import with it, says so once in the log, and goes back to every 5 once they are clear or the UTC day ends. An order import or order sync that takes longer than 5 minutes is not met by the next one; a run already at work when Every 5 Minutes is chosen is the exception. One that shows no sign of work for 10 minutes is taken over, and stops; one stopped part way (a time limit, an error) lets the next run on time. The sync's own checks already keep its runs apart. Every other interval works as before.
+* NOTE: Set Auto-Sync to 15 minutes before installing an older version, which knows no 5-minute schedule. Deactivating TCGiant Sync stores Every 5 Minutes as Every 15 Minutes, so an older version installed meanwhile still syncs, and 5 comes back when 3.49 or later is active again on a paid plan. Uploading an older version over this one without deactivating it skips that: with the sync running every 5 minutes, the older version goes on every 5 minutes without the paid-plan check, the slowing or the guard on order runs; with it running every 15 minutes (slowed, or on the free plan), it schedules no sync at all. Updating back to 3.49 or later puts either right.
 
 = 3.48.0 - 2026-11-30 =
 * FIX: When an eBay buyer closes their eBay account, eBay sends every shop a notice, and a shop must then remove that buyer's personal data. TCGiant Sync looked the buyer up by the wrong name, so it very probably never found one: it now finds the orders imported from that buyer by their eBay username. It also passed over any notice that came within 30 seconds of the one before, and eBay sends them in bunches: every notice is now checked.
@@ -1775,6 +1782,9 @@ TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It
 * Marketplace Account Deletion notification support.
 
 == Upgrade Notice ==
+
+= 3.49.0 =
+New for paid plans: "Every 5 Minutes" (Settings, Auto-Sync Interval), so eBay sales reach your website within about 5 minutes. A quiet site needs a real server cron for it. Every other interval works as before.
 
 = 3.48.0 =
 When an eBay buyer closes their eBay account, the orders imported from them now really have their personal data removed, as eBay requires - every note on those orders too, your own included; the items, totals and status stay. Nothing to set.

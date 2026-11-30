@@ -131,6 +131,8 @@ $progress_pct = $tc_screen['queued_pct'];
 	$sync_interval   = $settings['sync_interval'] ?? 'disabled';
 	$interval_labels = array(
 		'disabled'        => __( 'Manual Only', 'tcgiant-sync' ),
+		// Every 5 minutes (3.49.0) runs every 15 on the free plan.
+		'tcgiant_5mins'   => ! empty( $license_ui['is_pro'] ) ? __( 'Every 5 min', 'tcgiant-sync' ) : __( 'Every 15 min (5 on paid plans)', 'tcgiant-sync' ),
 		'tcgiant_15mins'  => __( 'Every 15 min', 'tcgiant-sync' ),
 		'tcgiant_hourly'  => __( 'Hourly', 'tcgiant-sync' ),
 		'twicedaily'      => __( 'Twice Daily', 'tcgiant-sync' ),

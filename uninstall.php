@@ -217,6 +217,9 @@ $tcgiant_options = array(
 	'tcgiant_sync_prune_queue',        // The pruner's list to check, 3.28.0.
 	'tcgiant_sync_full_completed',     // Which full sync last completed, 3.30.0.
 	'tcgiant_sync_weekly_retry_since', // The weekly full sync's first refusal, 3.30.1.
+	'tcgiant_sync_five_minutes_slowed', // "Every 5 minutes" slowed to 15 near the day's ceiling, 3.49.0.
+	'tcgiant_sync_running_orders',     // The order import's hold at "Every 5 minutes", 3.49.0.
+	'tcgiant_sync_running_order_sync', // Order sync's hold at "Every 5 minutes", 3.49.0.
 	'tcgiant_sync_env_verdict',        // Staging check as last recorded, 3.28.0.
 	'tcgiant_sync_live_confirmed',     // "This is my live shop", 3.28.0.
 	'tcgiant_sync_bound_address',      // The addresses the eBay connection belongs to, 3.31.0.

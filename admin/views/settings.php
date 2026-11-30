@@ -790,11 +790,22 @@ $is_custom_cat = $current_category !== '' && ! array_key_exists( $current_catego
 						<label class="tc-label" for="ebay_sync_interval"><?php esc_html_e( 'Auto-Sync Interval', 'tcgiant-sync' ); ?></label>
 						<select name="tcgiant_sync_ebay_settings[sync_interval]" id="ebay_sync_interval" class="tc-select">
 							<option value="disabled" <?php selected( $settings['sync_interval'] ?? 'tcgiant_hourly', 'disabled' ); ?>><?php esc_html_e( 'Disabled (Manual Only)', 'tcgiant-sync' ); ?></option>
+							<?php // Every 5 minutes (3.49.0), for paid plans: shown on the free plan, not offered (TCGiant_Sync_Cron::poll_schedule()). ?>
+							<?php $tc_five_ok = ! empty( $license_ui['is_pro'] ); ?>
+							<option value="tcgiant_5mins" <?php selected( $settings['sync_interval'] ?? 'tcgiant_hourly', 'tcgiant_5mins' ); ?><?php echo $tc_five_ok ? '' : ' disabled'; ?>><?php echo $tc_five_ok ? esc_html__( 'Every 5 Minutes', 'tcgiant-sync' ) : esc_html__( 'Every 5 Minutes (paid plans)', 'tcgiant-sync' ); ?></option>
 							<option value="tcgiant_15mins" <?php selected( $settings['sync_interval'] ?? 'tcgiant_hourly', 'tcgiant_15mins' ); ?>><?php esc_html_e( 'Every 15 Minutes', 'tcgiant-sync' ); ?></option>
 							<option value="tcgiant_hourly" <?php selected( $settings['sync_interval'] ?? 'tcgiant_hourly', 'tcgiant_hourly' ); ?>><?php esc_html_e( 'Hourly', 'tcgiant-sync' ); ?></option>
 							<option value="twicedaily" <?php selected( $settings['sync_interval'] ?? 'tcgiant_hourly', 'twicedaily' ); ?>><?php esc_html_e( 'Twice Daily', 'tcgiant-sync' ); ?></option>
 							<option value="daily" <?php selected( $settings['sync_interval'] ?? 'tcgiant_hourly', 'daily' ); ?>><?php esc_html_e( 'Daily', 'tcgiant-sync' ); ?></option>
 						</select>
+						<p class="tc-hint" id="tc-five-minutes"><?php esc_html_e( 'Every 5 Minutes, for paid plans, brings eBay sales here within about 5 minutes and imports eBay orders as often. WordPress runs its schedule only when someone visits your site, so a quiet site needs a real server cron, every 5 minutes, for it to happen. It uses about 580 eBay calls a day, where Every 15 Minutes uses about 190 (with order import on; about half of each with it off), and up to 3 more for each eBay sale. Orders awaiting payment for over a day, or more than 100 eBay orders a day, add more. When the day\'s eBay calls for every shop together near their limit, it runs every 15 minutes until they clear.', 'tcgiant-sync' ); ?></p>
+						<?php if ( 'tcgiant_5mins' === ( $settings['sync_interval'] ?? '' ) ) : ?>
+							<?php if ( ! $tc_five_ok ) : ?>
+								<p class="tc-hint"><strong><?php esc_html_e( 'On the free plan it runs every 15 minutes.', 'tcgiant-sync' ); ?></strong></p>
+							<?php elseif ( class_exists( 'TCGiant_Sync_Cron' ) && '' !== (string) get_option( TCGiant_Sync_Cron::SLOWED_OPTION, '' ) ) : ?>
+								<p class="tc-hint"><strong><?php esc_html_e( 'Running every 15 minutes for now: today\'s eBay calls for every shop together are near their limit.', 'tcgiant-sync' ); ?></strong></p>
+							<?php endif; ?>
+						<?php endif; ?>
 					</div>
 					<div class="tc-field">
 						<label class="tc-label"><?php esc_html_e( 'Host listing images on eBay?', 'tcgiant-sync' ); ?></label>
@@ -876,7 +887,7 @@ $is_custom_cat = $current_category !== '' && ! array_key_exists( $current_catego
 							<label><input type="radio" name="tcgiant_sync_ebay_settings[enable_order_import]" value="1" <?php checked( $settings['enable_order_import'] ?? '0', '1' ); ?>> Yes</label>
 							<label><input type="radio" name="tcgiant_sync_ebay_settings[enable_order_import]" value="0" <?php checked( $settings['enable_order_import'] ?? '0', '0' ); ?>> No</label>
 						</div>
-						<p class="tc-hint"><?php esc_html_e( 'When enabled, eBay orders are imported as WooCommerce orders every 15 minutes: one the buyer has not paid for yet as Pending payment, a paid one as Processing. Each follows eBay when it is paid or cancelled, unless you have changed its status yourself. Tracking numbers are pushed back to eBay when orders are marked "Completed".', 'tcgiant-sync' ); ?></p>
+						<p class="tc-hint"><?php esc_html_e( 'When enabled, eBay orders are imported as WooCommerce orders every 15 minutes (every 5 with Every 5 Minutes): one the buyer has not paid for yet as Pending payment, a paid one as Processing. Each follows eBay when it is paid or cancelled, unless you have changed its status yourself. Tracking numbers are pushed back to eBay when orders are marked "Completed".', 'tcgiant-sync' ); ?></p>
 					</div>
 					<?php // WooCommerce's emails to eBay buyers (3.43.0): No unless chosen - TCGiant_Sync_Order_Followthrough::EMAILS_SETTING and BUYER_EMAILS. ?>
 					<div class="tc-field">

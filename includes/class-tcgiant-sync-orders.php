@@ -120,6 +120,15 @@ class TCGiant_Sync_Orders {
 	private $follow_lines = array();
 
 	/**
+	 * Whether this run has lost its hold to another run, at "Every 5
+	 * minutes" (3.49.0 fix round 2, review 2's R2-2): it stops, and the
+	 * other imports what is left.
+	 *
+	 * @var bool
+	 */
+	private $stopped = false;
+
+	/**
 	 * Instance.
 	 *
 	 * @var self|null
@@ -168,8 +177,15 @@ class TCGiant_Sync_Orders {
 			return;
 		}
 
+		// Every 15 minutes, as always, or every 5 while the sync runs every
+		// 5 (3.49.0, TCGiant_Sync_Cron::orders_schedule()). A move between
+		// the two keeps the next run's time and leaves one event.
+		$every = class_exists( 'TCGiant_Sync_Cron' ) ? TCGiant_Sync_Cron::orders_schedule() : 'tcgiant_15mins';
+
 		if ( ! wp_next_scheduled( 'tcgiant_sync_import_orders' ) ) {
-			wp_schedule_event( time(), 'tcgiant_15mins', 'tcgiant_sync_import_orders' );
+			wp_schedule_event( time(), $every, 'tcgiant_sync_import_orders' );
+		} elseif ( class_exists( 'TCGiant_Sync_Cron' ) ) {
+			TCGiant_Sync_Cron::move( 'tcgiant_sync_import_orders', $every );
 		}
 	}
 
@@ -177,6 +193,10 @@ class TCGiant_Sync_Orders {
 	 * Import recent eBay orders (last 24 hours), as before 3.31.0; bring
 	 * those already imported up to date; and follow the plugin's open orders
 	 * by their OrderID (3.31.0).
+	 *
+	 * At "Every 5 minutes" a run never meets the next (3.49.0,
+	 * TCGiant_Sync_Cron::run_alone()): it renews its hold as it goes
+	 * (beat()). At any other interval it runs as before.
 	 */
 	public function import_recent_orders() {
 		$settings = get_option( 'tcgiant_sync_ebay_settings', array() );
@@ -184,6 +204,74 @@ class TCGiant_Sync_Orders {
 			return;
 		}
 
+		if ( class_exists( 'TCGiant_Sync_Cron' ) ) {
+			TCGiant_Sync_Cron::run_alone( 'orders', 'Order Import', function () {
+				$this->import_now();
+			} );
+			return;
+		}
+
+		$this->import_now();
+	}
+
+	/**
+	 * A run still at work renews its hold, at "Every 5 minutes" (3.49.0).
+	 * False once another run has taken it over: this one stops (fix round
+	 * 2, review 2's R2-2). At any other interval, true.
+	 *
+	 * @return bool Whether the run may go on.
+	 */
+	private function beat() {
+		if ( $this->stopped ) {
+			return false;
+		}
+		if ( class_exists( 'TCGiant_Sync_Cron' ) && ! TCGiant_Sync_Cron::beat( 'orders' ) ) {
+			$this->stop();
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * Whether the hold is still this run's, renewed now (fix round 2,
+	 * review 2's R2-2, TCGiant_Sync_Cron::still_held()): asked just before
+	 * an order's save, which must never be done twice. At any other
+	 * interval, true.
+	 *
+	 * @return bool
+	 */
+	private function still_ours() {
+		if ( $this->stopped ) {
+			return false;
+		}
+		if ( class_exists( 'TCGiant_Sync_Cron' ) && ! TCGiant_Sync_Cron::still_held( 'orders' ) ) {
+			$this->stop();
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * This run stops: another has its hold (fix round 2). Said once.
+	 *
+	 * @return void
+	 */
+	private function stop() {
+		$this->stopped = true;
+		if ( class_exists( 'TCGiant_Sync_Cron' ) && TCGiant_Sync_Cron::renew_failed() ) {
+			TCGiant_Sync_Logger::warning( 'Order Import: its hold could not be renewed (a database error), so this run stops here; the next run imports what is left.' );
+			return;
+		}
+		TCGiant_Sync_Logger::warning( 'Order Import: another run has taken this one\'s hold over (it showed no sign of work for 10 minutes), so this one stops here; the other imports what is left.' );
+	}
+
+	/**
+	 * The import itself: see import_recent_orders().
+	 *
+	 * @return void
+	 */
+	private function import_now() {
+		$this->stopped = false;
 		TCGiant_Sync_Logger::log( 'Order Import: Fetching recent eBay orders...' );
 
 		$this->follow       = $this->follow_list();
@@ -196,7 +284,9 @@ class TCGiant_Sync_Orders {
 
 		try {
 			$orders = $this->fetch_orders();
-			if ( is_wp_error( $orders ) ) {
+			if ( $this->stopped ) {
+				return;
+			} elseif ( is_wp_error( $orders ) ) {
 				TCGiant_Sync_Logger::error( 'Order Import: Failed — ' . $orders->get_error_message() );
 			} elseif ( empty( $orders ) ) {
 				TCGiant_Sync_Logger::log( 'Order Import: No new orders found.' );
@@ -204,8 +294,11 @@ class TCGiant_Sync_Orders {
 				$this->import_orders( $orders, $seen );
 			}
 
-			// The open orders the last day's read did not bring.
-			$this->follow_open_orders( $seen );
+			// The open orders the last day's read did not bring - not by a
+			// run that has stopped (fix round 2).
+			if ( ! $this->stopped ) {
+				$this->follow_open_orders( $seen );
+			}
 		} finally {
 			$this->save_follow( $following );
 			$this->follow       = null;
@@ -230,6 +323,9 @@ class TCGiant_Sync_Orders {
 		$other_site = 0;
 
 		foreach ( $orders as $ebay_order ) {
+			if ( ! $this->beat() ) {
+				break;
+			}
 			$order_id = TCGiant_Sync_API::scalar_value( $ebay_order['OrderID'] ?? '' );
 			if ( '' !== $order_id ) {
 				$seen[ $order_id ] = true;
@@ -305,6 +401,12 @@ class TCGiant_Sync_Orders {
 			}
 		}
 
+		// A run that stopped part way leaves the rest, and the record of the
+		// import, to the run that took it over (fix round 2).
+		if ( $this->stopped ) {
+			return;
+		}
+
 		// Update last import timestamp - onto the settings as the database
 		// holds them now. This request's copy is older than the import: a
 		// token refreshed during it, or Disconnect pressed meanwhile in
@@ -372,6 +474,9 @@ class TCGiant_Sync_Orders {
 		// Walk every page. Requesting only page 1 meant any store taking more
 		// than 100 orders in a day silently lost the remainder.
 		do {
+			if ( ! $this->beat() ) {
+				break;
+			}
 			$xml = '
 <CreateTimeFrom>' . $from . '</CreateTimeFrom>
 <CreateTimeTo>' . $to . '</CreateTimeTo>
@@ -523,6 +628,9 @@ class TCGiant_Sync_Orders {
 		$answered  = false;
 
 		foreach ( $plan as $chunk ) {
+			if ( ! $this->beat() ) {
+				break;
+			}
 			$xml = '
 <OrderIDArray>';
 			foreach ( array_keys( $chunk ) as $id ) {
@@ -582,6 +690,12 @@ class TCGiant_Sync_Orders {
 				$list = array( $list );
 			}
 			foreach ( (array) $list as $ebay_order ) {
+				// Each order brought up to date runs WooCommerce's own work -
+				// its status hooks, its emails - so each renews the hold
+				// (fix round 2, review 2's R2-3).
+				if ( ! $this->beat() ) {
+					break 2;
+				}
 				if ( ! is_array( $ebay_order ) ) {
 					continue;
 				}
@@ -1157,6 +1271,22 @@ class TCGiant_Sync_Orders {
 				__( 'Imported from eBay Order #%s', 'tcgiant-sync' ),
 				$order_id
 			) );
+
+			// At "Every 5 minutes", saved only while the hold is still this
+			// run's: until this save the order carries no eBay order ID,
+			// so a run that took the hold over meanwhile cannot tell it is
+			// here, and imports it too (fix round 2, review 2's R2-2). The
+			// order wc_create_order() made goes.
+			if ( ! $this->still_ours() ) {
+				$wc_order->delete( true );
+				TCGiant_Sync_Logger::warning( sprintf(
+					class_exists( 'TCGiant_Sync_Cron' ) && TCGiant_Sync_Cron::renew_failed()
+						? 'Order Import: eBay order %s was not saved here by this run: its hold could not be renewed (a database error); the next run imports it.'
+						: 'Order Import: eBay order %s was not saved here by this run: another run has taken its hold over, and imports it.',
+					$order_id
+				) );
+				return false;
+			}
 
 			$wc_order->save();
 

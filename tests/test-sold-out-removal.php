@@ -139,7 +139,8 @@ check( 'the scheduler still defaults to hourly', false !== strpos( $cron, "\$set
 // is about, and must not be allowed to answer for the markup.
 $settings_code = php_strip_whitespace( $root . '/admin/views/settings.php' );
 
-check( '  and so does the screen now, on all five options', substr_count( $settings_code, "\$settings['sync_interval'] ?? 'tcgiant_hourly'" ), 5 );
+// Six options since 3.49.0, "Every 5 Minutes" among them.
+check( '  and so does the screen now, on all six options', substr_count( $settings_code, "\$settings['sync_interval'] ?? 'tcgiant_hourly'" ), 6 );
 check( '  with none still claiming otherwise', substr_count( $settings_code, "\$settings['sync_interval'] ?? 'disabled'" ), 0 );
 check( '  and the reason recorded', false !== strpos( $settings, 'switched off a sync that was running' ), true );
 

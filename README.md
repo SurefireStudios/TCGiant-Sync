@@ -55,6 +55,7 @@ Names in **bold** are the names the plugin's own screens use.
 | **eBay Custom Store Categories to Import** and **eBay Standard Categories to Import** filters. The plugin remembers each listing's categories, so a changed listing outside your categories is skipped without an eBay call | ✅ |
 | **Import eBay auctions** (off for new shops). A product on a running auction shows its bid, links to the auction and cannot be bought on your website | ✅ |
 | Scheduled delta sync (**Auto-Sync Interval**: every 15 minutes, hourly — the default — twice daily or daily) plus a weekly full sync | ✅ |
+| **Every 5 Minutes** (3.49.0, paid plans): the **Auto-Sync Interval** at its shortest, so eBay sales reach the website within about 5 minutes, order import with it; a quiet site needs a real server cron; about 580 eBay calls a day where every 15 minutes uses about 190 (more with orders awaiting payment or over 100 orders a day), and it slows to 15 by itself near the day's limit for every shop | ✅ |
 | **Inventory pruning** after a full sync that reads all your listings cleanly: stock is only ever lowered to match eBay, and nothing changes if more than 20% of linked products would need checking | ✅ |
 | Ended-listing detection every hour, with **ended-unsold ≠ sold-out** stock handling | ✅ |
 | Weight and dimensions, in the right units for the listing's marketplace | ✅ |

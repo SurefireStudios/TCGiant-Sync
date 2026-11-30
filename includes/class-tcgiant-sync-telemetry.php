@@ -77,6 +77,16 @@ class TCGiant_Sync_Telemetry {
 			return;
 		}
 
+		// "Every 5 minutes" (3.49.0) runs the poll three times as often: the
+		// ping still goes once in 15 minutes at most, as at "Every 15 Minutes".
+		$every = get_option( 'tcgiant_sync_ebay_settings', array() );
+		if ( is_array( $every ) && 'tcgiant_5mins' === ( $every['sync_interval'] ?? '' ) ) {
+			if ( get_transient( 'tcgiant_sync_ping_spaced' ) ) {
+				return;
+			}
+			set_transient( 'tcgiant_sync_ping_spaced', 1, 14 * MINUTE_IN_SECONDS );
+		}
+
 		$license_data = TCGiant_Sync_License::instance()->get_license_data();
 		$license_type = 'free';
 		if ( ! empty( $license_data['status'] ) && 'active' === $license_data['status'] ) {

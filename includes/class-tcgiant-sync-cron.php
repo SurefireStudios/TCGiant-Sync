@@ -29,6 +29,93 @@ class TCGiant_Sync_Cron {
 	const RELIST_TRIED_KEY = '_ebay_relist_tried';
 
 	/**
+	 * "Every 5 minutes" (3.49.0): the Auto-Sync Interval for paid plans, so
+	 * an eBay sale reaches the website within minutes. It runs every 15
+	 * minutes on the free plan, and while every shop's eBay calls today are
+	 * near the 80% ceiling (poll_schedule()). Order import follows it
+	 * (orders_schedule()). Every other interval is as before.
+	 */
+	const FIVE_MINUTES = 'tcgiant_5mins';
+
+	/** What "Every 5 minutes" runs at when it cannot run at 5 (3.49.0). */
+	const FIFTEEN_MINUTES = 'tcgiant_15mins';
+
+	/**
+	 * The UTC day "Every 5 minutes" slowed to every 15 minutes because every
+	 * shop's eBay calls today were near the 80% ceiling (3.49.0); absent
+	 * while it runs at 5. Written and deleted only by check_five_minutes(),
+	 * at a poll of a site set to "Every 5 minutes"; read by poll_schedule().
+	 */
+	const SLOWED_OPTION = 'tcgiant_sync_five_minutes_slowed';
+
+	/**
+	 * How near the 80% ceiling every shop's calls must come for "Every 5
+	 * minutes" to slow to 15 (3.49.0): this share of the fleet's daily limit
+	 * left under it - at 75% of the limit, 37,500 of 50,000, which is 2,500
+	 * calls before the API refuses calls at 40,000.
+	 */
+	const SLOW_MARGIN = 0.05;
+
+	/**
+	 * The hold an order run takes at "Every 5 minutes" (3.49.0), so that a
+	 * run still at work is never met by the next one five minutes on: the
+	 * option's name, then the run - 'orders' (order import) or 'order_sync'.
+	 * A run at any other interval takes none, but steps aside while one is
+	 * held (fix round 1, review 1's M2: live_hold()).
+	 */
+	const RUN_HOLD_PREFIX = 'tcgiant_sync_running_';
+
+	/**
+	 * How long a hold lasts with no sign of its run (3.49.0; ten minutes
+	 * since fix round 1, review 1's M3). Order import renews it as it goes
+	 * (beat(): at each page, each order and each follow-up call), so a long
+	 * run keeps it; order sync's one read of eBay's orders never needs to.
+	 * The longest wait between two renewals is one Trading call - three
+	 * tries of 45 seconds and their pauses, a token refresh before it, and
+	 * all of that once more for an expired token - about six minutes, with
+	 * the minute between renewals. A run PHP stops lets go at once
+	 * (let_go_all() at the request's end); only one whose request is killed
+	 * outright holds it until this has passed.
+	 */
+	const RUN_HOLD_SECONDS = 600;
+
+	/**
+	 * "Every 5 minutes" saved when the plugin was deactivated (fix round 1,
+	 * review 1's M4): deactivate() stored Every 15 Minutes in its place, so
+	 * that an older version installed meanwhile schedules a sync it knows,
+	 * and this key of the settings says what it was; the first request
+	 * after 3.49 or later is active again puts 5 back on a paid plan
+	 * (schedule_events()). A key of the settings, which every request has
+	 * read already, so the other intervals read nothing more for it (fix
+	 * round 2, review 2's R2-4); an older version keeps a key it does not
+	 * know. Absent unless set.
+	 */
+	const RESTORE_KEY = 'sync_interval_was';
+
+	/**
+	 * The holds this request took (3.49.0): run => array( value, when it was
+	 * last renewed ).
+	 *
+	 * @var array
+	 */
+	private static $holds = array();
+
+	/**
+	 * Whether let_go_all() is set to run at this request's end (fix round 1).
+	 *
+	 * @var bool
+	 */
+	private static $let_go_at_end = false;
+
+	/**
+	 * Whether the last renewal failed on a database error - the query's
+	 * false - rather than finding the hold gone (review 3's LOW).
+	 *
+	 * @var bool
+	 */
+	private static $renew_error = false;
+
+	/**
 	 * Instance.
 	 *
 	 * @var self|null
@@ -96,7 +183,28 @@ class TCGiant_Sync_Cron {
 		$settings = TCGiant_Sync_OAuth::instance()->get_settings();
 		$interval = $settings['sync_interval'] ?? 'tcgiant_hourly';
 
+		// Active again after a deactivation that stored Every 15 Minutes in
+		// place of "Every 5 minutes" (fix round 1, review 1's M4): a key of
+		// the settings just read, so no read more (fix round 2).
+		if ( is_array( $settings ) && ! empty( $settings['sync_interval_was'] ) ) {
+			$interval                  = self::restore_five_minutes( $interval, (string) $settings['sync_interval_was'] );
+			$settings['sync_interval'] = $interval;
+		}
+
 		$scheduled_hook = wp_get_schedule( 'tcgiant_sync_poll_ebay_cron' );
+
+		// "Every 5 minutes" (3.49.0) runs every 15 minutes on the free plan
+		// and while it is slowed (poll_schedule()). A move between the two
+		// keeps the next run's time (move()); anything else is as below.
+		if ( 'tcgiant_5mins' === $interval ) {
+			$interval = self::poll_schedule( $settings );
+			if ( self::move( 'tcgiant_sync_poll_ebay_cron', $interval ) ) {
+				$scheduled_hook = $interval;
+				self::say_schedule( $interval );
+			} elseif ( ! wp_next_scheduled( 'tcgiant_sync_poll_ebay_cron' ) || $scheduled_hook !== $interval ) {
+				self::say_schedule( $interval );
+			}
+		}
 
 		if ( 'disabled' === $interval ) {
 			wp_clear_scheduled_hook( 'tcgiant_sync_poll_ebay_cron' );
@@ -543,6 +651,13 @@ class TCGiant_Sync_Cron {
 	 * Add custom cron intervals.
 	 */
 	public function add_cron_intervals( $schedules ) {
+		// "Every 5 minutes" (3.49.0). Known to WP-Cron on every site, so an
+		// event of it is never refused or dropped; which site runs at it is
+		// poll_schedule()'s to say.
+		$schedules[ self::FIVE_MINUTES ] = array(
+			'interval' => 5 * MINUTE_IN_SECONDS,
+			'display'  => did_action( 'wp_loaded' ) ? esc_html__( 'Every 5 Minutes', 'tcgiant-sync' ) : 'Every 5 Minutes',
+		);
 		$schedules['tcgiant_15mins'] = array(
 			'interval' => 15 * MINUTE_IN_SECONDS,
 			'display'  => did_action( 'wp_loaded' ) ? esc_html__( 'Every 15 Minutes', 'tcgiant-sync' ) : 'Every 15 Minutes',
@@ -552,6 +667,461 @@ class TCGiant_Sync_Cron {
 			'display'  => did_action( 'wp_loaded' ) ? esc_html__( 'Hourly', 'tcgiant-sync' ) : 'Hourly',
 		);
 		return $schedules;
+	}
+
+	// ───────────────────────────────────────────────────────────────────────────
+	// "Every 5 minutes" (3.49.0)
+	// ───────────────────────────────────────────────────────────────────────────
+
+	/**
+	 * Whether "Every 5 minutes" may run at 5 minutes here: a paid plan, by
+	 * the plugin's own entitlement check, as the free limit asks it. An
+	 * edition without a licence has nothing to restrict it with.
+	 *
+	 * @return bool
+	 */
+	public static function five_minutes_allowed() {
+		return class_exists( 'TCGiant_Sync_Entitlements' ) && TCGiant_Sync_Entitlements::instance()->is_pro();
+	}
+
+	/**
+	 * What the scheduled sync runs at: the Auto-Sync Interval as set, but
+	 * "Every 5 minutes" runs every 15 minutes on the free plan - saved before
+	 * the site moved to it, or brought in some other way - and while it is
+	 * slowed near the day's ceiling (SLOWED_OPTION).
+	 *
+	 * @param array|null $settings The settings, or null to read them.
+	 * @return string A WP-Cron schedule's name, or 'disabled'.
+	 */
+	public static function poll_schedule( $settings = null ) {
+		if ( null === $settings ) {
+			$settings = TCGiant_Sync_OAuth::instance()->get_settings();
+		}
+		$interval = is_array( $settings ) ? ( $settings['sync_interval'] ?? 'tcgiant_hourly' ) : 'tcgiant_hourly';
+
+		if ( self::FIVE_MINUTES !== $interval ) {
+			return $interval;
+		}
+
+		return self::five_minutes_allowed() && '' === (string) get_option( self::SLOWED_OPTION, '' ) ? self::FIVE_MINUTES : self::FIFTEEN_MINUTES;
+	}
+
+	/**
+	 * What order import runs at: every 5 minutes while the sync runs every
+	 * 5, every 15 otherwise, as before 3.49.0.
+	 *
+	 * @return string
+	 */
+	public static function orders_schedule() {
+		return self::FIVE_MINUTES === self::poll_schedule() ? self::FIVE_MINUTES : self::FIFTEEN_MINUTES;
+	}
+
+	/**
+	 * Move the sync's event, or order import's, between every 5 and every 15
+	 * minutes, keeping its next run's time: no run brought forward and none
+	 * lost, and one event, never two. Only between those two: any other
+	 * schedule is left to the code that has always set it.
+	 *
+	 * @param string $hook  tcgiant_sync_poll_ebay_cron or tcgiant_sync_import_orders.
+	 * @param string $every FIVE_MINUTES or FIFTEEN_MINUTES.
+	 * @return bool Whether it was moved.
+	 */
+	public static function move( $hook, $every ) {
+		if ( ! in_array( $hook, array( 'tcgiant_sync_poll_ebay_cron', 'tcgiant_sync_import_orders' ), true ) ) {
+			return false;
+		}
+
+		$ours = array( self::FIVE_MINUTES, self::FIFTEEN_MINUTES );
+		$next = wp_next_scheduled( $hook );
+		$now  = wp_get_schedule( $hook );
+		if ( ! $next || $now === $every || ! in_array( $now, $ours, true ) || ! in_array( $every, $ours, true ) ) {
+			return false;
+		}
+
+		wp_clear_scheduled_hook( $hook );
+		if ( 'tcgiant_sync_import_orders' === $hook ) {
+			wp_schedule_event( $next, $every, 'tcgiant_sync_import_orders' );
+		} else {
+			wp_schedule_event( $next, $every, 'tcgiant_sync_poll_ebay_cron' );
+		}
+
+		return true;
+	}
+
+	/**
+	 * Say, once, what a site set to "Every 5 minutes" is now scheduled at.
+	 * The slowing and its end say their own (check_five_minutes()).
+	 *
+	 * @param string $interval FIVE_MINUTES or FIFTEEN_MINUTES.
+	 * @return void
+	 */
+	private static function say_schedule( $interval ) {
+		if ( self::FIVE_MINUTES === $interval ) {
+			TCGiant_Sync_Logger::log( 'Auto-Sync: every 5 minutes, and order import with it.' );
+		} elseif ( ! self::five_minutes_allowed() ) {
+			TCGiant_Sync_Logger::log( 'Auto-Sync: "Every 5 minutes" is for paid plans, so this site syncs every 15 minutes, and order import with it.' );
+		}
+	}
+
+	/**
+	 * At each poll of a site set to "Every 5 minutes", on a paid plan: slow
+	 * it to every 15 minutes, order import with it, once every shop's eBay
+	 * calls today have come within SLOW_MARGIN of the 80% ceiling; bring it
+	 * back once they are clear by a figure the relay gave in the last two
+	 * hours, or once the UTC day has turned. One log line each way; the
+	 * events move at the next request (schedule_events(), and order
+	 * import's schedule_cron()), each keeping its next run's time.
+	 *
+	 * The figures are the API's own: the calls left under the ceiling
+	 * (get_remaining_daily_budget(): the relay's count for every shop, with
+	 * this site's calls since, or this site's own count when the relay has
+	 * given none) and the fleet's daily limit. So it slows when the gate
+	 * every call meets is near, and comes back only on evidence: a stale
+	 * figure from the relay never brings it back. It asks eBay nothing, and
+	 * every call it makes, at 5 or at 15, meets that gate as before.
+	 *
+	 * @return void
+	 */
+	private static function check_five_minutes() {
+		$settings = TCGiant_Sync_OAuth::instance()->get_settings();
+		if ( ! is_array( $settings ) || self::FIVE_MINUTES !== ( $settings['sync_interval'] ?? '' ) || ! self::five_minutes_allowed() ) {
+			return;
+		}
+
+		$api     = TCGiant_Sync_API::instance();
+		$relay   = $api->get_relay_budget();
+		$limit   = false !== $relay ? (int) $relay['daily_limit'] : TCGiant_Sync_API::DAILY_CALL_LIMIT;
+		$left    = (int) $api->get_remaining_daily_budget();
+		$near    = $left <= (int) floor( $limit * self::SLOW_MARGIN );
+		$today   = gmdate( 'Y-m-d' );
+		$since   = (string) get_option( self::SLOWED_OPTION, '' );
+		$ceiling = (int) round( TCGiant_Sync_API::DAILY_CALL_SOFT_CEILING * 100 );
+
+		if ( '' === $since ) {
+			if ( $near ) {
+				update_option( self::SLOWED_OPTION, $today, true );
+				TCGiant_Sync_Logger::warning( sprintf(
+					'Auto-Sync: eBay\'s calls today for every shop together are near the %d%% ceiling (%d left under it), so "Every 5 minutes" runs every 15 minutes, and order import with it, until they are clear or the UTC day ends.',
+					$ceiling,
+					$left
+				) );
+			}
+			return;
+		}
+
+		if ( ! $near && ( false !== $relay || $since !== $today ) ) {
+			delete_option( self::SLOWED_OPTION );
+			TCGiant_Sync_Logger::log( sprintf(
+				'Auto-Sync: every 5 minutes again, and order import with it: %s',
+				false !== $relay
+					? sprintf( 'eBay\'s calls today for every shop together are clear of the %d%% ceiling (%d left under it).', $ceiling, $left )
+					: 'a new UTC day has begun.'
+			) );
+		}
+	}
+
+	/**
+	 * Run an order run - order import, or order sync's - on its own. At
+	 * "Every 5 minutes" one that takes longer than five minutes would meet
+	 * the next: the order import could create an eBay order twice, order
+	 * sync take a sale off twice. So there it takes a hold first, and a run
+	 * that finds the hold taken - or cannot take it - steps aside, said in
+	 * the log.
+	 *
+	 * At any other interval it takes none, but steps aside the same way
+	 * while one is held (fix round 1, review 1's M2): a 5-minute run still
+	 * at work when the site was slowed to 15, lost its paid plan, or was set
+	 * to another interval. One read of the row; no eBay request, no
+	 * schedule, nothing else is changed by it.
+	 *
+	 * @param string   $run  'orders' or 'order_sync'.
+	 * @param string   $what Its name in the log.
+	 * @param callable $fn   The run.
+	 * @return void
+	 */
+	public static function run_alone( $run, $what, callable $fn ) {
+		if ( self::FIVE_MINUTES !== self::poll_schedule() ) {
+			if ( self::live_hold( $run ) ) {
+				TCGiant_Sync_Logger::log( sprintf( '%s: the last run is still at work, so this one is skipped; the next comes as scheduled.', $what ) );
+				return;
+			}
+			$fn();
+			return;
+		}
+
+		if ( ! self::hold( $run, $what ) ) {
+			return;
+		}
+
+		try {
+			$fn();
+		} finally {
+			self::let_go( $run );
+		}
+	}
+
+	/**
+	 * Whether a hold's value is a run at work: a time to come, no further
+	 * on than twice a hold lasts. One dated further on - the server's clock
+	 * put back since - is taken for a run that died (fix round 1, review 1's
+	 * L2). Twice, not once (fix round 2, review 2's R2-1): a hold just taken
+	 * or renewed by a web server whose clock runs a little ahead of this
+	 * one's is dated a little more than a hold's length on, and is a run at
+	 * work; up to ten minutes of difference between two clocks is allowed.
+	 *
+	 * @param string $held The value read.
+	 * @param int    $now  Now.
+	 * @return bool
+	 */
+	private static function at_work( $held, $now ) {
+		return (int) $held > $now && (int) $held <= $now + 2 * self::RUN_HOLD_SECONDS;
+	}
+
+	/**
+	 * Whether another run holds $run now, its earliest row read as hold()
+	 * reads it (fix round 1, review 1's M2).
+	 *
+	 * @param string $run The run.
+	 * @return bool
+	 */
+	private static function live_hold( $run ) {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$held = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s ORDER BY option_id ASC LIMIT 1", self::RUN_HOLD_PREFIX . $run ) );
+
+		return null !== $held && self::at_work( (string) $held, time() );
+	}
+
+	/**
+	 * Take a run's hold, as the follow-through's take_lock() takes its own
+	 * (fix round 1, review 1's M1): a plain INSERT of its row, which the
+	 * options table's unique name lets in for one request only; then the
+	 * row read back, earliest first, so that on a table that has lost its
+	 * unique key only the request whose row came first goes on, and one
+	 * whose row came later takes its own row back out. A hold past its time
+	 * is a run that died, and is taken over by deleting exactly the value
+	 * read. Nothing read back - the database would not take the row, or
+	 * will not say - and the run does not go on: the next comes as
+	 * scheduled. Each way it does not go on is said in the log.
+	 *
+	 * @param string $run  The run.
+	 * @param string $what Its name in the log.
+	 * @return bool Whether the run may go on.
+	 */
+	private static function hold( $run, $what ) {
+		global $wpdb;
+
+		$name  = self::RUN_HOLD_PREFIX . $run;
+		$now   = time();
+		$value = ( $now + self::RUN_HOLD_SECONDS ) . '|' . wp_generate_uuid4();
+		$first = "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s ORDER BY option_id ASC LIMIT 1";
+
+		for ( $try = 0; $try < 2; $try++ ) {
+			$quiet = $wpdb->suppress_errors( true );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$took = $wpdb->query( $wpdb->prepare(
+				"INSERT INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, 'no' )",
+				$name,
+				$value
+			) );
+			$wpdb->suppress_errors( $quiet );
+
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared
+			$held = $wpdb->get_var( $wpdb->prepare( $first, $name ) );
+
+			if ( $took && $value === $held ) {
+				self::$holds[ $run ] = array( $value, $now );
+				// A run PHP stops - its time limit, a fatal error - never
+				// reaches its finally: it lets go at the request's end.
+				if ( ! self::$let_go_at_end ) {
+					self::$let_go_at_end = true;
+					register_shutdown_function( array( __CLASS__, 'let_go_all' ) );
+				}
+				return true;
+			}
+
+			if ( $took ) {
+				// Another request's row came first: this one goes back out.
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+				$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $name, $value ) );
+			}
+
+			if ( null === $held ) {
+				TCGiant_Sync_Logger::warning( sprintf( '%s: no hold could be read back from the database, so this run is skipped. The next tries again.', $what ) );
+				return false;
+			}
+
+			$held = (string) $held;
+			if ( self::at_work( $held, $now ) ) {
+				TCGiant_Sync_Logger::log( sprintf( '%s: the last run is still at work, so this one is skipped; the next comes as scheduled.', $what ) );
+				return false;
+			}
+
+			TCGiant_Sync_Logger::warning( sprintf(
+				'%s: the run before showed no sign of work for %d minutes and is taken to have stopped, so this one takes over.',
+				$what,
+				(int) ( self::RUN_HOLD_SECONDS / MINUTE_IN_SECONDS )
+			) );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $name, $held ) );
+		}
+
+		return false;
+	}
+
+	/**
+	 * A run at work renews its hold, at most once a minute, by writing over
+	 * exactly the value it holds: so a run longer than RUN_HOLD_SECONDS is
+	 * never taken for one that died. Nothing without a hold.
+	 *
+	 * False when the hold was this run's and is no longer: another run took
+	 * it over (fix round 2, review 2's R2-2), and this one must stop - the
+	 * order import's loops do.
+	 *
+	 * @param string $run The run.
+	 * @return bool Whether the run may go on.
+	 */
+	public static function beat( $run ) {
+		if ( ! isset( self::$holds[ $run ] ) || time() - (int) self::$holds[ $run ][1] < MINUTE_IN_SECONDS ) {
+			return true;
+		}
+
+		return self::renew( $run );
+	}
+
+	/**
+	 * Whether a run's hold is still its own, asked just before something
+	 * that must not be done twice - an order's save (fix round 2, review 2's
+	 * R2-2). It renews the hold at once, as beat() does but with no minute's
+	 * wait: the hold is still the run's, and no other run can take it over
+	 * for RUN_HOLD_SECONDS - so not during the save that follows - or it is
+	 * lost. The database puts a takeover's DELETE and this UPDATE one after
+	 * the other, so a takeover can come only after a further ten minutes -
+	 * inside the save itself, at the most. True with no hold to lose (a run
+	 * at another interval), with no query.
+	 *
+	 * @param string $run The run.
+	 * @return bool
+	 */
+	public static function still_held( $run ) {
+		if ( ! isset( self::$holds[ $run ] ) ) {
+			return true;
+		}
+
+		return self::renew( $run );
+	}
+
+	/**
+	 * Renew a hold this request has, by writing over exactly the value it
+	 * holds: one row, renewed; none, another run took it over (fix round 2)
+	 * - this request's record of it goes. A database error (false) is not
+	 * a takeover: the record stays, so the run's let-go deletes its row
+	 * (review 3's LOW; renew_failed()).
+	 *
+	 * @param string $run The run.
+	 * @return bool Whether the hold is still the run's.
+	 */
+	private static function renew( $run ) {
+		global $wpdb;
+
+		$now   = time();
+		$value = ( $now + self::RUN_HOLD_SECONDS ) . '|' . wp_generate_uuid4();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$done = $wpdb->query( $wpdb->prepare(
+			"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+			$value,
+			self::RUN_HOLD_PREFIX . $run,
+			self::$holds[ $run ][0]
+		) );
+
+		self::$renew_error = false === $done;
+		if ( 1 === (int) $done ) {
+			self::$holds[ $run ] = array( $value, $now );
+			return true;
+		}
+
+		if ( ! self::$renew_error ) {
+			unset( self::$holds[ $run ] );
+		}
+		return false;
+	}
+
+	/**
+	 * Whether the last renewal (beat(), still_held()) failed on a database
+	 * error, not a hold taken over (review 3's LOW).
+	 *
+	 * @return bool
+	 */
+	public static function renew_failed() {
+		return self::$renew_error;
+	}
+
+	/**
+	 * Let go of a run's hold: this request's own, never one taken over since.
+	 *
+	 * @param string $run The run.
+	 * @return void
+	 */
+	private static function let_go( $run ) {
+		if ( ! isset( self::$holds[ $run ] ) ) {
+			return;
+		}
+
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", self::RUN_HOLD_PREFIX . $run, self::$holds[ $run ][0] ) );
+		unset( self::$holds[ $run ] );
+	}
+
+	/**
+	 * At the request's end, every hold this request still has (fix round 1,
+	 * review 1's M3): a run PHP stopped - its time limit, a fatal error, an
+	 * exit - lets go at once, so the next runs on time. Only a request
+	 * killed outright, with no shutdown at all, leaves its hold to pass
+	 * (RUN_HOLD_SECONDS).
+	 *
+	 * @return void
+	 */
+	public static function let_go_all() {
+		foreach ( array_keys( self::$holds ) as $run ) {
+			self::let_go( $run );
+		}
+	}
+
+	/**
+	 * Put "Every 5 minutes" back after the plugin is active again (fix round
+	 * 1, review 1's M4): on a paid plan, and only while the interval is still
+	 * the Every 15 Minutes deactivate() stored - one chosen since stands.
+	 * The mark (RESTORE_KEY) goes either way, said once; the settings are
+	 * written onto their row as the database holds it now, as
+	 * TCGiant_Sync_Inventory::save_settings_keys() writes them.
+	 *
+	 * @param string $interval The interval as stored now.
+	 * @param string $was      The mark: the interval before the deactivation.
+	 * @return string The interval to schedule.
+	 */
+	private static function restore_five_minutes( $interval, $was ) {
+		$back = self::FIVE_MINUTES === $was && self::FIFTEEN_MINUTES === $interval && self::five_minutes_allowed();
+
+		$row = TCGiant_Sync_Inventory::settings_row();
+		unset( $row[ self::RESTORE_KEY ] );
+		if ( $back ) {
+			$row['sync_interval'] = self::FIVE_MINUTES;
+		}
+		TCGiant_Sync_Inventory::forget_settings_copy();
+		update_option( 'tcgiant_sync_ebay_settings', $row );
+
+		if ( $back ) {
+			TCGiant_Sync_Logger::log( 'Auto-Sync: "Every 5 minutes" is back, as it was set when TCGiant Sync was deactivated (it was stored as Every 15 Minutes meanwhile, for an older version).' );
+			return self::FIVE_MINUTES;
+		}
+		if ( self::FIVE_MINUTES === $was && self::FIFTEEN_MINUTES === $interval ) {
+			TCGiant_Sync_Logger::log( 'Auto-Sync: "Every 5 minutes" was set when TCGiant Sync was deactivated; it is for paid plans, so Every 15 Minutes stays.' );
+		}
+
+		return $interval;
 	}
 
 	// ───────────────────────────────────────────────────────────────────────────
@@ -796,6 +1366,10 @@ class TCGiant_Sync_Cron {
 			return;
 		}
 
+		// "Every 5 minutes" (3.49.0): slowed to 15 near the day's ceiling,
+		// and back. It asks eBay nothing.
+		self::check_five_minutes();
+
 		TCGiant_Sync_Logger::log( 'WP-Cron: Starting scheduled eBay poll (delta sync)...' );
 		TCGiant_Sync_Importer::instance()->start_delta_sync();
 	}
@@ -815,7 +1389,11 @@ class TCGiant_Sync_Cron {
 		}
 		
 		TCGiant_Sync_Logger::log( 'WP-Cron: Starting scheduled eBay Order Sync...' );
-		TCGiant_Sync_Importer::instance()->sync_recent_orders();
+
+		// On its own at "Every 5 minutes" (3.49.0): see run_alone().
+		self::run_alone( 'order_sync', 'Order Sync', function () {
+			TCGiant_Sync_Importer::instance()->sync_recent_orders();
+		} );
 	}
 
 	/**
@@ -1253,5 +1831,18 @@ class TCGiant_Sync_Cron {
 		TCGiant_Sync_Image_Localizer::deactivate();
 		TCGiant_Sync_Photo_Cleanup::deactivate();
 		TCGiant_Sync_Size_Trim::deactivate();
+
+		// "Every 5 minutes" stored as Every 15 Minutes while the plugin is
+		// off, with a mark to put it back (fix round 1, review 1's M4): an
+		// older version installed meanwhile knows no 5-minute schedule, and
+		// WordPress would refuse it, leaving no scheduled sync at all.
+		// WordPress deactivates a plugin silently before it updates one, so
+		// an update never comes here.
+		$settings = get_option( 'tcgiant_sync_ebay_settings', array() );
+		if ( is_array( $settings ) && self::FIVE_MINUTES === ( $settings['sync_interval'] ?? '' ) ) {
+			$settings['sync_interval']     = self::FIFTEEN_MINUTES;
+			$settings[ self::RESTORE_KEY ] = self::FIVE_MINUTES;
+			update_option( 'tcgiant_sync_ebay_settings', $settings );
+		}
 	}
 }
