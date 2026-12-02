@@ -525,7 +525,7 @@ function num( $tag, $n ) { return sprintf( '%sAAOSw%05d', $tag, $n ); }
 /** The address GetItem gives a picture, in the form the Trading API still sends, and in the current one. */
 function ebay_z( $number ) { return 'https://i.ebayimg.com/00/s/MTYwMFgxMjAw/z/' . $number . '/$_57.JPG?set_id=8800005007'; }
 function ebay_g( $number, $width = 1600 ) { return 'https://i.ebayimg.com/images/g/' . $number . '/s-l' . $width . '.jpg'; }
-/** What UploadSiteHostedPictures answers an upload with (FullURL). */
+/** What an upload is answered with: the picture's address on eBay (UploadSiteHostedPictures' FullURL; the Media API's imageUrl since 3.49.2). */
 function eps_full( $number ) { return 'https://i.ebayimg.com/00/s/MTYwMFgxMjAw/z/' . $number . '/$_1.JPG?set_id=8800005007'; }
 /** A photo's address on the website. */
 function site_url_of( $id ) { return 'https://shop.example/wp-content/uploads/' . get_post_meta( $id, '_wp_attached_file', true ); }

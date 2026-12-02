@@ -104,6 +104,7 @@ Names in **bold** are the names the plugin's own screens use.
 | **Send stock to eBay on Stock Review** (3.42.0): a button on each row of the list of stock changes that never reached eBay whose product is still on that row's listing sends that product's stock as the bulk action does, by the same rules (a variable product's variations keeping their own stock too); the row says "Sent again" while a push of it waits, and leaves the list once eBay takes it. A row whose product moved, is unlinked or gone, says so in place of the button | ✅ |
 | **Auto-relist ended listings?** — up to 50 a day, only listings that still have stock; a listing you ended in TCGiant Sync or in Seller Hub stays ended. A fixed-price relist, automatic or by hand, goes up at the price a push would send when you changed the price here, and any relist goes up with the product's photos when you changed them here | ✅ |
 | A new listing never goes up without its main photo | ✅ |
+| **Host listing images on eBay?** (3.49.2): each photo is put on eBay through eBay's Media API, which replaced the Trading call eBay retired (its date: 30 September 2026; by late October it answered only with an error, 404), and the listing gets eBay's address for it; the copy is reused for up to 20 days, but no later than a day before eBay would remove it unused (an hour, if that is less than a day away), and its picture number is kept, so a sync never downloads it back. Each photo put on eBay counts as one of the day's eBay calls, as before | ✅ |
 
 ### eBay listing templates
 

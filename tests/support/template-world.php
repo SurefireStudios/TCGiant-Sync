@@ -508,8 +508,11 @@ class TCGiant_Sync_OAuth {
 	);
 	/** Whether the shop is connected to eBay. */
 	public static $connected = true;
+	/** The user token a REST call or the Media API's picture upload sends (3.49.2); '' for none. */
+	public static $token = 'world-token';
 	public static function instance() { return new self(); }
 	public function get_settings() { return self::$settings; }
+	public function get_access_token() { return self::$token; }
 	public function is_authenticated() { return self::$connected; }
 	public function get_authorization_url() { return 'https://auth.ebay.example/connect'; }
 }

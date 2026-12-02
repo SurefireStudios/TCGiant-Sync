@@ -97,7 +97,7 @@ register_shutdown_function( function () use ( $DIR ) {
 const NUMBER_META = '_tcgiant_ebay_number';
 const PUSHED_META = '_tcgiant_pushed_photos';
 
-/** A photo's address on the website, and what UploadSiteHostedPictures answers for it. */
+/** A photo's address on the website, and what an upload answers for it (the Media API's imageUrl since 3.49.2). */
 function site( $id ) { return 'https://shop.example/wp-content/uploads/2026/10/coin-' . $id . '.jpg'; }
 function eps( $id, $round = 'a' ) { return 'https://i.ebayimg.com/00/s/MTYwMFgxMjAw/z/' . $round . 'coin' . $id . '/$_1.JPG?set_id=8800005007'; }
 function number_of( $id, $round = 'a' ) { return $round . 'coin' . $id; }

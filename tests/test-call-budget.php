@@ -281,7 +281,9 @@ function set_transient( $transient, $value, $expiration = 0 ) {
  * eBay: every Trading call answered Success, in its own envelope - unless
  * $ANSWERS holds the next answer (3.31.0): 503, 429, 'transport' (nothing
  * came back) or 'token' (eBay refusing an expired token), or (3.32.1 fix
- * round 2) eBay's whole answer, as XML. A REST call is answered in JSON.
+ * round 2) eBay's whole answer, as XML, or (3.49.2) a whole HTTP answer, as
+ * an array. A REST call is answered in JSON, the Media API's picture upload
+ * with a 201 and the picture's address.
  * $DURING runs while a request is out.
  */
 $ANSWERS = array();
@@ -295,11 +297,19 @@ function wp_remote_request( $url, $args ) {
 		$during();
 	}
 	$answer = array_shift( $GLOBALS['ANSWERS'] );
+	// A whole HTTP answer, as given (3.49.2: the Media API's JSON refusals).
+	if ( is_array( $answer ) ) {
+		return $answer;
+	}
 	if ( 'transport' === $answer ) {
 		return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out after 45001 milliseconds' );
 	}
 	if ( 503 === $answer || 429 === $answer ) {
 		return array( 'body' => '', 'response' => array( 'code' => $answer ), 'headers' => array() );
+	}
+	// The Media API's picture upload (3.49.2): a 201 with the picture's address.
+	if ( 0 === strpos( $url, 'https://apim.ebay.com/commerce/media/' ) ) {
+		return array( 'body' => '{"imageUrl":"https://i.ebayimg.com/images/g/AbCAAOSw00001/s-l1600.jpg"}', 'response' => array( 'code' => 201 ), 'headers' => array() );
 	}
 	if ( '' === $call ) {
 		$get = 'GET' === strtoupper( (string) ( $args['method'] ?? 'GET' ) );
@@ -327,7 +337,9 @@ function wp_remote_post( $url, $args ) {
 }
 function wp_remote_retrieve_response_code( $response ) { return $response['response']['code']; }
 function wp_remote_retrieve_body( $response ) { return $response['body']; }
-function wp_remote_retrieve_header( $response, $header ) { return ''; }
+// A header by its name, as WordPress's own reads it (3.49.2 fix round 1: the
+// Media API's Location); every answer played before that has none.
+function wp_remote_retrieve_header( $response, $header ) { return $response['headers'][ strtolower( $header ) ] ?? ''; }
 function wp_remote_retrieve_headers( $response ) { return $response['headers']; }
 function wp_generate_password( $length = 12, $special = true ) { return str_repeat( 'x', $length ); }
 function esc_xml( $text ) { return htmlspecialchars( (string) $text, ENT_XML1 ); }
@@ -707,14 +719,18 @@ foreach ( array( 'Redis, Memcached, LiteSpeed, WordPress.com' => true, 'no persi
 	check( '  a call eBay refused for an expired token, the token renewed, the call sent again: 2 more', array( count( $EBAY ), $api->get_daily_call_count(), count( $RELAY ) ), array( 10, 10, 1 ) );
 	check( '    and the renewal reported the count as it stood when it was sent', $RELAY[0]['api_calls_today'] ?? null, 9 );
 
-	// A picture upload is a Trading call too.
+	// A picture upload is counted too: UploadSiteHostedPictures, a Trading
+	// call, until 3.49.2; since then the Media API's createImageFromFile, and
+	// getImage after it when needed, counted the same way (fix round 1), so
+	// the site's own allowance caps uploads and the relay sees them.
 	$picture = $WORLD . '/picture.jpg';
 	file_put_contents( $picture, 'not really a jpeg' );
-	$api->upload_picture( $picture );
-	check( '  UploadSiteHostedPictures: counted once', array( end( $EBAY ), $api->get_daily_call_count() ), array( 'UploadSiteHostedPictures', 11 ) );
+	$sent = count( $EBAY );
+	$got  = $api->upload_picture( $picture );
+	check( '  a picture upload (the Media API since 3.49.2): it reaches eBay, the address back, counted once', array( array_slice( $EBAY, $sent ), $got, $api->get_daily_call_count() ), array( array( 'POST https://apim.ebay.com/commerce/media/v1_beta/image/create_image_from_file' ), 'https://i.ebayimg.com/images/g/AbCAAOSw00001/s-l1600.jpg', 11 ) );
 	$ANSWERS = array( 503 );
 	$api->upload_picture( $picture );
-	check( '    sent twice after a 503: counted twice', $api->get_daily_call_count(), 13 );
+	check( '    sent twice after a 503: counted twice', array( count( $EBAY ) - $sent, $api->get_daily_call_count() ), array( 3, 13 ) );
 	@unlink( $picture );
 
 	// What eBay does not count against it: the REST APIs, which have limits
@@ -726,7 +742,7 @@ foreach ( array( 'Redis, Memcached, LiteSpeed, WordPress.com' => true, 'no persi
 	$RELAY = array();
 	refresh();
 	check( '  nor is a token refresh, sent to the relay and never to eBay', array( count( $RELAY ), count( $EBAY ) - $sent, $api->get_daily_call_count() ), array( 1, 2, 13 ) );
-	check( '    which reports the count itself', array( $RELAY[0]['api_calls_today'] ?? null, $RELAY[0]['api_calls_date'] ?? null ), array( 13, gmdate( 'Y-m-d' ) ) );
+	check( '    which reports the count itself, the uploads in it', array( $RELAY[0]['api_calls_today'] ?? null, $RELAY[0]['api_calls_date'] ?? null ), array( 13, gmdate( 'Y-m-d' ) ) );
 
 	// A stale copy of the row in the object cache - the options cache holds
 	// what get_option() last saw, a persistent one across requests - is
@@ -1155,9 +1171,12 @@ check( 'resends(): answered at once 0; after a 503 1; three 503s 2; a timeout, t
 ), array( 0, 1, 2, 1, 2, 0, 0 ) );
 check( '  a RelistFixedPriceItem timed out and sent again: counted, as the relist reads it', array( $tcg_resends( array( 'transport' ), $tcg_relist ), $tcg_resends( array(), $tcg_relist ) ), array( 1, 0 ) );
 
-// upload_picture(): eBay's Ack Failure coded by what it refused. Until fix
-// round 2 every one was upload_failed, which a relist takes for a refusal
-// that lasts until the photo changes, and Auto-Relist stopped asking.
+// upload_picture(): eBay's refusals coded by what was refused. Until 3.32.1
+// fix round 2 every one was upload_failed, which a relist takes for a refusal
+// that lasts until the photo changes, and Auto-Relist stopped asking. Since
+// 3.49.2 the upload is the Media API's, its refusals JSON: each class is
+// test-media-upload.php's; here, that each request is counted (fix round 1),
+// getImage's too.
 $tcg_picture = $WORLD . '/picture.jpg';
 file_put_contents( $tcg_picture, 'not really a jpeg' );
 $tcg_upload = function ( array $answers ) use ( $api, $tcg_picture ) {
@@ -1165,39 +1184,12 @@ $tcg_upload = function ( array $answers ) use ( $api, $tcg_picture ) {
 	$got                = $api->upload_picture( $tcg_picture );
 	return is_wp_error( $got ) ? array( $got->get_error_code(), $got->get_error_message() ) : $got;
 };
-$tcg_refused = function ( array $errors ) {
-	$xml = '<?xml version="1.0" encoding="UTF-8"?><UploadSiteHostedPicturesResponse xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>Failure</Ack>';
-	foreach ( $errors as $e ) {
-		$xml .= '<Errors><ShortMessage>' . $e[2] . '</ShortMessage><LongMessage>' . $e[2] . '</LongMessage><ErrorCode>' . $e[0] . '</ErrorCode><SeverityCode>Error</SeverityCode><ErrorClassification>' . $e[1] . '</ErrorClassification></Errors>';
-	}
-	return $xml . '</UploadSiteHostedPicturesResponse>';
-};
-$tcg_said = array();
-$tcg_want = array();
-foreach ( array(
-	array( array( array( '518', 'RequestError', 'Calls to this call have exceeded the call limit.' ) ), 'rate_limited' ),
-	array( array( array( '10007', 'SystemError', 'Internal error to the application.' ) ), 'rate_limited' ),
-	array( array( array( '931', 'RequestError', 'Validation of the authentication token in API request failed.' ) ), 'no_token' ),
-	array( array( array( '21917053', 'RequestError', 'IAF token supplied is expired.' ) ), 'no_token' ),
-	array( array( array( '10000', 'SystemError', 'The picture service is temporarily unavailable.' ) ), 'upload_unavailable' ),
-	array( array( array( '21919137', 'RequestError', 'The picture file is not a supported image.' ) ), 'upload_failed' ),
-	array( array( array( '21919138', 'RequestError', 'The picture is too small.' ), array( '10000', 'SystemError', 'Also unavailable.' ) ), 'upload_failed' ),
-	array( array( array( '10000', 'SystemError', 'Unavailable.' ), array( '518', 'RequestError', 'Calls to this call have exceeded the call limit.' ) ), 'rate_limited' ),
-	// Said in words only, under a code not listed.
-	array( array( array( '21919300', 'RequestError', 'You have exceeded the call limit for this call.' ) ), 'rate_limited' ),
-	array( array( array( '21919301', 'RequestError', 'The rate limit for picture uploads was reached.' ) ), 'rate_limited' ),
-	array( array( array( '21919302', 'RequestError', 'Daily limit exceeded.' ) ), 'rate_limited' ),
-	array( array( array( '21919303', 'RequestError', 'Your quota exceeded for today.' ) ), 'rate_limited' ),
-	array( array( array( '21919304', 'RequestError', 'The token you sent was revoked.' ) ), 'no_token' ),
-	// By its code only: eBay's sign-in expired, in words that do not say token.
-	array( array( array( '17470', 'RequestError', 'Please login again now. Your security session has expired.' ) ), 'no_token' ),
-	array( array( array( '932', 'RequestError', 'Your authorization has been hard expired.' ) ), 'no_token' ),
-) as $tcg_case ) {
-	$tcg_said[] = $tcg_upload( array( $tcg_refused( $tcg_case[0] ) ) );
-	$tcg_want[] = array( $tcg_case[1], $tcg_case[0][0][2] );
-}
-check( 'upload_picture(), eBay\'s refusals: its call limit (518) and daily limit (10007) rate_limited, a token it will not take (931, expired) no_token, a failure on its side (all SystemError) upload_unavailable, the picture itself (a RequestError) upload_failed - each in the first error\'s words', $tcg_said, $tcg_want );
-check( '  eBay out of reach: three 503s, invalid_xml; three timeouts, http_request_failed - neither upload_failed', array( $tcg_upload( array( 503, 503, 503 ) )[0], $tcg_upload( array( 'transport', 'transport', 'transport' ) )[0] ), array( 'invalid_xml', 'http_request_failed' ) );
+$tcg_count = $api->get_daily_call_count();
+$tcg_sent  = count( $EBAY );
+check( 'upload_picture(), the Media API refusing the picture (400, 190203): upload_failed, in eBay\'s words; counted once', array( $tcg_upload( array( array( 'body' => '{"errors":[{"errorId":190203,"domain":"API_MEDIA","category":"REQUEST","message":"The image format is not supported."}]}', 'response' => array( 'code' => 400 ), 'headers' => array() ) ) ), count( $EBAY ) - $tcg_sent, $api->get_daily_call_count() - $tcg_count ), array( array( 'upload_failed', 'The image format is not supported.' ), 1, 1 ) );
+check( '  eBay out of reach: three 503s, upload_unavailable; three timeouts, http_request_failed - neither upload_failed; each attempt counted', array( $tcg_upload( array( 503, 503, 503 ) )[0], $tcg_upload( array( 'transport', 'transport', 'transport' ) )[0], count( $EBAY ) - $tcg_sent, $api->get_daily_call_count() - $tcg_count ), array( 'upload_unavailable', 'http_request_failed', 7, 7 ) );
+check( '  turned away with 429: rate_limited, sent once, counted once', array( $tcg_upload( array( 429 ) )[0], count( $EBAY ) - $tcg_sent, $api->get_daily_call_count() - $tcg_count ), array( 'rate_limited', 8, 8 ) );
+check( '  made without its address: getImage read, by the Location - two requests, both counted', array( $tcg_upload( array( array( 'body' => '{}', 'response' => array( 'code' => 201 ), 'headers' => array( 'location' => 'https://apim.ebay.com/commerce/media/v1_beta/image/IMG-1' ) ) ) ), array_slice( $EBAY, -2 ), count( $EBAY ) - $tcg_sent, $api->get_daily_call_count() - $tcg_count ), array( 'https://i.ebayimg.com/images/g/AbCAAOSw00001/s-l1600.jpg', array( 'POST https://apim.ebay.com/commerce/media/v1_beta/image/create_image_from_file', 'GET https://apim.ebay.com/commerce/media/v1_beta/image/IMG-1' ), 10, 10 ) );
 @unlink( $tcg_picture );
 
 // A push waits on GetStore for a shop category it can go without (3.33.0).

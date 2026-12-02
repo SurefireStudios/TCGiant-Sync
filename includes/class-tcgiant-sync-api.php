@@ -820,8 +820,10 @@ class TCGiant_Sync_API {
 	}
 
 	/**
-	 * The day's Trading API call count: one wp_options row per UTC day, named
-	 * this and the date, never autoloaded (3.28.0).
+	 * The day's eBay call count - Trading calls, and since 3.49.2 fix round 1
+	 * the Media API's picture requests, as the Trading upload they replaced
+	 * was: one wp_options row per UTC day, named this and the date, never
+	 * autoloaded (3.28.0).
 	 *
 	 * It was a transient, _transient_tcgiant_api_calls_<date>. A transient is
 	 * fair game for any clean-up - WP Rocket's, LiteSpeed's, WP-Optimize's,
@@ -851,7 +853,8 @@ class TCGiant_Sync_API {
 	const CALL_COUNT_KEEP_DAYS = 7;
 
 	/**
-	 * Get the number of Trading API calls made today.
+	 * Get the number of the day's counted eBay calls: Trading calls, and the
+	 * Media API's picture requests (3.49.2 fix round 1).
 	 *
 	 * Read from the row increment_daily_call_count() writes, in the table
 	 * itself. It was read with get_transient(), which on a site with a
@@ -863,9 +866,12 @@ class TCGiant_Sync_API {
 	 *
 	 * Only Trading API calls are counted: they are what the 50,000 a day the
 	 * fleet shares, and the relay's allowance for each site, are measured in
-	 * (DAILY_CALL_LIMIT). A REST call - the Inventory, Account, Fulfillment
-	 * and Taxonomy APIs - is not, and nor is the token refresh, which this
-	 * site sends to the relay rather than to eBay.
+	 * (DAILY_CALL_LIMIT). The Media API's picture upload and getImage are too
+	 * (3.49.2 fix round 1), as the Trading upload they replaced was: their
+	 * limits are the app's, shared by every shop. Any other REST call - the
+	 * Inventory, Account, Fulfillment and Taxonomy APIs - is not, and nor is
+	 * the token refresh, which this site sends to the relay rather than to
+	 * eBay.
 	 *
 	 * @param string $date The UTC day, Y-m-d; today when not given. The token
 	 *                     refresh names the day it reports, so the count it
@@ -888,7 +894,8 @@ class TCGiant_Sync_API {
 	}
 
 	/**
-	 * Increment the daily Trading API call counter.
+	 * Increment the day's eBay call counter (Trading calls, and the Media
+	 * API's picture requests since 3.49.2 fix round 1).
 	 *
 	 * One statement, which the database makes atomic whoever else is counting:
 	 * a new row at 1 for the first call of the day, or 1 more. It never asks
@@ -897,8 +904,9 @@ class TCGiant_Sync_API {
 	 * UPDATE and then add_option(), and two workers there at once each wrote
 	 * 1, losing a call.
 	 *
-	 * Called by request_with_retry() just before each Trading request goes
-	 * out, so the day is the UTC day the request was sent on (3.31.0).
+	 * Called by request_with_retry() just before each counted request goes
+	 * out - each Trading request, and each Media API picture request - so
+	 * the day is the UTC day the request was sent on (3.31.0).
 	 */
 	private function increment_daily_call_count() {
 		global $wpdb;
@@ -985,12 +993,18 @@ class TCGiant_Sync_API {
 	 * at 23:59:59 and answered after midnight was put on the new day. Each
 	 * site's count is what the relay holds it to (1,000 calls a day free,
 	 * 10,000 paid), so a count that is low lets one shop spend the others'.
+	 * The Media API's picture upload and getImage are counted the same way
+	 * (3.49.2 fix round 1, $counted): one each time it is sent, as the
+	 * Trading upload it replaced was, so the site's allowance caps uploads
+	 * and the relay sees them.
 	 *
-	 * @param string $url  Request URL.
-	 * @param array  $args wp_remote_request() arguments.
+	 * @param string    $url     Request URL.
+	 * @param array     $args    wp_remote_request() arguments.
+	 * @param bool|null $counted Whether each attempt counts against the day;
+	 *                           null: when it names a Trading call.
 	 * @return array|WP_Error Response array, or WP_Error after the final attempt.
 	 */
-	private function request_with_retry( $url, $args ) {
+	private function request_with_retry( $url, $args, $counted = null ) {
 		// The last door to eBay. Every method that changes something already
 		// asks before it gets here, and logs why; this only makes sure a method
 		// added later that forgets to cannot send from a staging copy.
@@ -1002,8 +1016,8 @@ class TCGiant_Sync_API {
 		}
 
 		// A Trading call names itself in this header, reads and writes alike;
-		// a REST call never does.
-		$counted = isset( $args['headers']['X-EBAY-API-CALL-NAME'] );
+		// a REST call never does. The Media API's picture calls say so.
+		$counted = null === $counted ? isset( $args['headers']['X-EBAY-API-CALL-NAME'] ) : (bool) $counted;
 
 		$max_attempts = 3;
 		$response     = null;
@@ -2516,6 +2530,55 @@ class TCGiant_Sync_API {
 	}
 
 	/**
+	 * eBay's Media API, which puts a picture on eBay Picture Services (EPS)
+	 * since eBay decommissioned the Trading call UploadSiteHostedPictures
+	 * (3.49.2): createImageFromFile is this with create_image_from_file
+	 * after it, and getImage this with the image's ID.
+	 */
+	const MEDIA_IMAGE_URL = 'https://apim.ebay.com/commerce/media/v1_beta/image/';
+
+	/**
+	 * The Content-Type a picture file is sent with, by its file name's
+	 * extension: the formats createImageFromFile takes (JPG, GIF, PNG, BMP,
+	 * TIFF, AVIF, HEIC, WEBP). Any other goes as application/octet-stream,
+	 * for eBay to judge.
+	 */
+	const MEDIA_TYPES = array(
+		'jpg'  => 'image/jpeg',
+		'jpeg' => 'image/jpeg',
+		'jpe'  => 'image/jpeg',
+		'gif'  => 'image/gif',
+		'png'  => 'image/png',
+		'bmp'  => 'image/bmp',
+		'tif'  => 'image/tiff',
+		'tiff' => 'image/tiff',
+		'avif' => 'image/avif',
+		'heic' => 'image/heic',
+		'webp' => 'image/webp',
+	);
+
+	/**
+	 * When eBay removes the picture the last upload_picture() put on eBay if
+	 * no listing uses it by then - the Media API's expirationDate - as a
+	 * Unix time; 0 when eBay did not say, or the upload did not succeed
+	 * (3.49.2). TCGiant_Sync_Exporter::eps_picture_url() keeps its cached
+	 * copy no longer than this.
+	 *
+	 * @var int
+	 */
+	private $picture_expires = 0;
+
+	/**
+	 * When eBay removes the picture the last upload_picture() put on eBay if
+	 * no listing uses it by then, as a Unix time; 0 when not known.
+	 *
+	 * @return int
+	 */
+	public function picture_expires() {
+		return $this->picture_expires;
+	}
+
+	/**
 	 * Upload an image to eBay Picture Services (EPS) and return its eBay URL.
 	 *
 	 * Listings normally reference PictureURL values pointing back at the
@@ -2524,15 +2587,37 @@ class TCGiant_Sync_API {
 	 * breaks retroactively whenever the domain changes. Hosting the picture
 	 * on eBay removes that dependency entirely.
 	 *
+	 * Through the Media API's createImageFromFile (3.49.2): eBay
+	 * decommissioned the Trading call UploadSiteHostedPictures, which this
+	 * used until then (30 September 2026, by eBay's API Deprecation Status
+	 * page), and by 28 October answered it with HTTP 404. The picture
+	 * goes as the one part of a multipart/form-data body, named "image",
+	 * with the user's token as a Bearer token; eBay answers 201 with the
+	 * picture's address (imageUrl), the EPS address a listing's PictureURL
+	 * takes as before, and when it removes the picture if no listing uses it
+	 * (expirationDate, picture_expires()). An answer without the address
+	 * is read again with getImage, the Location eBay gave: one call more.
+	 * Neither is a Trading call, but each request is counted against the
+	 * day's calls as UploadSiteHostedPictures was (fix round 1): the Media
+	 * API's limits are the app's, shared by every shop, and the site's own
+	 * allowance is what keeps one shop from spending them. Neither follows a
+	 * redirect, so the token goes nowhere but apim.ebay.com. A refusal is
+	 * coded as before (upload_refusal()); getImage's never lasts, as eBay
+	 * has already taken the picture. An expired token is not refreshed and
+	 * tried again here, as request() does not.
+	 *
 	 * Never asked for from a staging copy, which puts nothing on eBay: the
 	 * exporter decides the photo there without it (TCGiant_Sync_Exporter::
 	 * eps_picture_url()), and a call that came here would be refused below.
 	 *
 	 * @param string $file_path Absolute path to a local image file.
-	 * @param string $name      Picture name shown in Seller Hub.
-	 * @return string|WP_Error EPS FullURL on success.
+	 * @param string $name      Not used since 3.49.2: the Media API takes no
+	 *                          picture name. Kept for callers.
+	 * @return string|WP_Error The picture's EPS URL on success.
 	 */
 	public function upload_picture( $file_path, $name = '' ) {
+		$this->picture_expires = 0;
+
 		// Uploading puts a picture into the seller's eBay account. First, so a
 		// staging copy does not read the file or spend a token refresh on it.
 		// The exporter does not ask on a copy at all: it decides the photo as
@@ -2540,7 +2625,7 @@ class TCGiant_Sync_API {
 		// with the setting on and no photo on eBay, the listing's photos all go
 		// as their addresses on the site; beside a photo already on eBay, a new
 		// listing goes without it and a revise keeps the listing's own.
-		$blocked = $this->blocked_write( 'UploadSiteHostedPictures' );
+		$blocked = $this->blocked_write( 'createImageFromFile' );
 		if ( $blocked ) {
 			return $blocked;
 		}
@@ -2554,85 +2639,160 @@ class TCGiant_Sync_API {
 			return new WP_Error( 'no_token', __( 'No valid eBay token.', 'tcgiant-sync' ) );
 		}
 
+		// The upload is one of the day's calls (fix round 1), and the listing
+		// call that follows it another: neither goes once the day's calls are
+		// spent.
 		if ( $this->is_daily_budget_exhausted() ) {
 			return new WP_Error( 'rate_limited', 'Daily API call budget exhausted.' );
 		}
 
-		$config   = $this->get_marketplace_config();
+		// Read before anything is sent: a file gone since the check above is
+		// no file, not an empty picture for eBay to refuse (fix round 1).
+		$bytes = file_get_contents( $file_path );
+		if ( false === $bytes ) {
+			return new WP_Error( 'file_missing', __( 'Image file could not be read.', 'tcgiant-sync' ) );
+		}
+
+		$file     = basename( (string) $file_path );
+		$type     = self::MEDIA_TYPES[ strtolower( (string) pathinfo( $file, PATHINFO_EXTENSION ) ) ] ?? 'application/octet-stream';
 		$boundary = 'TCGIANT' . wp_generate_password( 16, false );
-		$name     = $name ? mb_substr( $name, 0, 80 ) : basename( $file_path );
 
-		// UploadSiteHostedPictures takes a multipart body: the XML request
-		// first, then the raw image bytes.
-		$xml = '<?xml version="1.0" encoding="utf-8"?>' . "\n"
-			. '<UploadSiteHostedPicturesRequest xmlns="urn:ebay:apis:eBLBaseComponents">' . "\n"
-			. '<PictureName>' . esc_xml( $name ) . '</PictureName>' . "\n"
-			. '<PictureSet>Supersize</PictureSet>' . "\n"
-			. '</UploadSiteHostedPicturesRequest>';
-
+		// One part, the picture, as the form field "image", with its file name
+		// (kept out of the header's quoting) and its type.
 		$eol  = "\r\n";
 		$body = '--' . $boundary . $eol
-			. 'Content-Disposition: form-data; name="XML Payload"' . $eol
-			. 'Content-Type: text/xml;charset=utf-8' . $eol . $eol
-			. $xml . $eol
-			. '--' . $boundary . $eol
-			. 'Content-Disposition: form-data; name="dummy"; filename="' . basename( $file_path ) . '"' . $eol
-			. 'Content-Transfer-Encoding: binary' . $eol
-			. 'Content-Type: application/octet-stream' . $eol . $eol
-			. file_get_contents( $file_path ) . $eol
+			. 'Content-Disposition: form-data; name="image"; filename="' . str_replace( array( '"', '\\', "\r", "\n" ), '', $file ) . '"' . $eol
+			. 'Content-Type: ' . $type . $eol . $eol
+			. $bytes . $eol
 			. '--' . $boundary . '--' . $eol;
 
-		$response = $this->request_with_retry( 'https://api.ebay.com/ws/api.dll', array(
-			'method'  => 'POST',
-			'headers' => array(
-				'X-EBAY-API-SITEID'              => $config['site_id'],
-				'X-EBAY-API-COMPATIBILITY-LEVEL' => '1323',
-				'X-EBAY-API-CALL-NAME'           => 'UploadSiteHostedPictures',
-				'X-EBAY-API-IAF-TOKEN'           => $token,
-				'Content-Type'                   => 'multipart/form-data; boundary=' . $boundary,
+		$response = $this->request_with_retry( self::MEDIA_IMAGE_URL . 'create_image_from_file', array(
+			'method'      => 'POST',
+			'headers'     => array(
+				'Authorization' => 'Bearer ' . $token,
+				'Content-Type'  => 'multipart/form-data; boundary=' . $boundary,
+				'Accept'        => 'application/json',
 			),
-			'body'    => $body,
-			'timeout' => 60,
-		) );
+			'body'        => $body,
+			'timeout'     => 60,
+			'redirection' => 0,
+		), true );
 
 		if ( is_wp_error( $response ) ) {
 			return $response;
 		}
 
-		$xml_body = simplexml_load_string( wp_remote_retrieve_body( $response ), 'SimpleXMLElement', LIBXML_NOCDATA );
-		if ( ! $xml_body ) {
-			return new WP_Error( 'invalid_xml', 'Invalid XML from UploadSiteHostedPictures.' );
+		list( $code, $answer ) = self::media_answer( $response );
+		if ( $code < 200 || $code > 299 ) {
+			return self::upload_refusal( (array) $answer, $code );
 		}
 
-		$parsed = json_decode( wp_json_encode( $xml_body ), true );
+		// Made, but its address not given: getImage, by the image's ID in
+		// the Location eBay gave, answers with the same fields.
+		$url = self::scalar_value( $answer['imageUrl'] ?? '' );
+		if ( '' === $url ) {
+			$location = wp_remote_retrieve_header( $response, 'location' );
+			$location = is_array( $location ) ? (string) reset( $location ) : (string) $location;
+			if ( preg_match( '#^(?:https://apim\.ebay\.com)?/commerce/media/v1_beta/image/([^/?\#\s]+)$#', $location, $image ) ) {
+				$response = $this->media_image( $image[1], $token );
+				if ( is_wp_error( $response ) ) {
+					return $response;
+				}
 
-		if ( isset( $parsed['Ack'] ) && in_array( $parsed['Ack'], array( 'Failure', 'PartialFailure' ), true ) ) {
-			return self::upload_refusal( $parsed );
+				// eBay has the picture already: whatever getImage answers is
+				// not a refusal of it, and never lasts (fix round 1).
+				list( $code, $answer ) = self::media_answer( $response );
+				if ( $code < 200 || $code > 299 ) {
+					return self::upload_refusal( (array) $answer, $code, false );
+				}
+				$url = self::scalar_value( $answer['imageUrl'] ?? '' );
+			}
 		}
 
-		$url = $parsed['SiteHostedPictureDetails']['FullURL'] ?? '';
-		if ( empty( $url ) ) {
-			return new WP_Error( 'no_url', 'eBay did not return a picture URL.' );
+		if ( '' === $url ) {
+			return null === $answer
+				? new WP_Error( 'upload_unavailable', 'eBay\'s answer to the picture upload could not be read.' )
+				: new WP_Error( 'no_url', 'eBay did not return a picture URL.' );
+		}
+
+		// Past microseconds PHP 7.4's strtotime() reads no date at all; PHP 8
+		// does (fix round 1).
+		$expires = strtotime( (string) preg_replace( '/(\.\d{6})\d+/', '$1', self::scalar_value( $answer['expirationDate'] ?? '' ) ) );
+		if ( false !== $expires && $expires > 0 ) {
+			$this->picture_expires = (int) $expires;
 		}
 
 		return $url;
 	}
 
 	/**
-	 * The error for an upload eBay answered with Ack Failure, in its first
-	 * error's words, coded by what it was refused for (3.32.1 fix round 2):
-	 * 'rate_limited', its call limit (518, 10007, or said in words), and
-	 * 'no_token', a token it will not take - each as trading_api_request()
-	 * says them; 'upload_unavailable', a failure on eBay's side (every error
-	 * a SystemError); otherwise 'upload_failed', the picture itself refused.
-	 * Until then every one was 'upload_failed', which a relist takes for a
-	 * refusal that lasts until the photo changes
+	 * getImage for an image createImageFromFile made (3.49.2): a call of the
+	 * day's like any other (fix round 1) - the budget asked first, counted
+	 * each time it is sent - with the same Bearer token, following no
+	 * redirect.
+	 *
+	 * @param string $id    The image's ID, as eBay wrote it in the Location.
+	 * @param string $token The user token.
+	 * @return array|WP_Error
+	 */
+	private function media_image( $id, $token ) {
+		if ( $this->is_daily_budget_exhausted() ) {
+			return new WP_Error( 'rate_limited', 'Daily API call budget exhausted.' );
+		}
+
+		return $this->request_with_retry( self::MEDIA_IMAGE_URL . $id, array(
+			'method'      => 'GET',
+			'headers'     => array(
+				'Authorization' => 'Bearer ' . $token,
+				'Accept'        => 'application/json',
+			),
+			'timeout'     => 30,
+			'redirection' => 0,
+		), true );
+	}
+
+	/**
+	 * A Media API answer's HTTP status and its JSON, decoded; null for a body
+	 * that is not JSON (3.49.2).
+	 *
+	 * @param array $response wp_remote_request()'s answer.
+	 * @return array{0:int,1:array|null}
+	 */
+	private static function media_answer( $response ) {
+		$answer = json_decode( (string) wp_remote_retrieve_body( $response ), true );
+
+		return array( (int) wp_remote_retrieve_response_code( $response ), is_array( $answer ) ? $answer : null );
+	}
+
+	/**
+	 * The error for an upload eBay refused, coded by what it was refused for,
+	 * so the exporter and a relist read it as they always have
 	 * (TCGiant_Sync_Exporter::LASTING_UPLOAD_REFUSALS).
 	 *
-	 * @param array $parsed UploadSiteHostedPictures' answer.
+	 * With an HTTP status, or eBay's REST errors ({"errors": [...]}), it is
+	 * an answer of the Media API's (3.49.2, media_refusal()). Without, it is
+	 * an answer of the Trading call UploadSiteHostedPictures, which
+	 * upload_picture() used until then, and is coded as it was (3.32.1 fix
+	 * round 2): in its first error's words, 'rate_limited', its call limit
+	 * (518, 10007, or said in words), and 'no_token', a token it will not
+	 * take - each as trading_api_request() says them; 'upload_unavailable', a
+	 * failure on eBay's side (every error a SystemError); otherwise
+	 * 'upload_failed', the picture itself refused. Until then every one was
+	 * 'upload_failed', which a relist takes for a refusal that lasts until
+	 * the photo changes.
+	 *
+	 * @param array    $parsed  eBay's answer, decoded.
+	 * @param int|null $status  The Media API's HTTP status; null for a Trading answer.
+	 * @param bool     $picture Whether the answer is to the picture itself
+	 *                          (createImageFromFile); false for getImage, whose
+	 *                          refusals never last (3.49.2 fix round 1).
 	 * @return WP_Error
 	 */
-	public static function upload_refusal( array $parsed ) {
+	public static function upload_refusal( array $parsed, $status = null, $picture = true ) {
+		if ( null !== $status || isset( $parsed['errors'] ) ) {
+			return self::media_refusal( $parsed, (int) $status, (bool) $picture );
+		}
+
 		$errors = $parsed['Errors'] ?? array();
 		$errors = is_array( $errors ) ? ( isset( $errors[0] ) ? $errors : array( $errors ) ) : array();
 		$first  = is_array( $errors[0] ?? null ) ? $errors[0] : array();
@@ -2660,6 +2820,104 @@ class TCGiant_Sync_API {
 		}
 
 		return new WP_Error( $code, $msg, $parsed );
+	}
+
+	/**
+	 * HTTP statuses that refuse what was sent - its size (413), its type
+	 * (415), its content (400, 422) - rather than say a limit; a limit said
+	 * in words under one of them is not read as eBay's call limit (3.49.2 fix
+	 * round 1).
+	 */
+	const MEDIA_CONTENT_STATUSES = array( 400, 413, 415, 422 );
+
+	/**
+	 * The error for a Media API answer that is not a picture (3.49.2), in
+	 * eBay's words - its first error's longMessage, else its message - coded
+	 * as upload_refusal() codes a Trading answer:
+	 *
+	 * - 'rate_limited': HTTP 429 (request_with_retry() gives that one before
+	 *   it comes here) or eBay's "Too many requests" (errorId 2001), at any
+	 *   status; or a limit said in words, at a status that does not refuse
+	 *   the content (not MEDIA_CONTENT_STATUSES), on the upload only;
+	 * - 'no_token': HTTP 401 or 403 - eBay not taking the token, or the token
+	 *   not carrying the permission - with what to do;
+	 * - 'upload_failed', the picture itself refused, which a relist
+	 *   remembers until the photo changes - only for the upload, never for
+	 *   getImage (eBay has the picture by then): HTTP 413, 415 or 422,
+	 *   whatever the body; HTTP 400 with an error of the Media API's own
+	 *   about the picture - errorId 190000-190999 or domain API_MEDIA, not
+	 *   category APPLICATION (eBay's own fault) - such as 190203, an image
+	 *   format eBay does not take (fix round 1: any 400 with errors was);
+	 * - 'upload_unavailable': anything else - HTTP 5xx, any other 400, an
+	 *   answer that could not be read, a redirect (none is followed), a
+	 *   status eBay's documentation does not give - none of them about the
+	 *   picture itself, so tried again later.
+	 *
+	 * @param array $answer  eBay's answer, decoded; empty when it could not be.
+	 * @param int   $status  HTTP status.
+	 * @param bool  $picture Whether the answer is to the upload itself.
+	 * @return WP_Error
+	 */
+	private static function media_refusal( array $answer, $status, $picture = true ) {
+		$errors = array();
+		foreach ( (array) ( $answer['errors'] ?? array() ) as $error ) {
+			if ( is_array( $error ) ) {
+				$errors[] = $error;
+			}
+		}
+
+		$ids   = array();
+		$words = '';
+		$media = false;
+		foreach ( $errors as $error ) {
+			$id     = self::scalar_value( $error['errorId'] ?? '' );
+			$ids[]  = $id;
+			$words .= ' ' . strtolower( self::scalar_value( $error['longMessage'] ?? '' ) . ' ' . self::scalar_value( $error['message'] ?? '' ) );
+			if ( ( ( ctype_digit( $id ) && (int) $id >= 190000 && (int) $id <= 190999 ) || 'API_MEDIA' === self::scalar_value( $error['domain'] ?? '' ) )
+				&& 'APPLICATION' !== self::scalar_value( $error['category'] ?? '' ) ) {
+				$media = true;
+			}
+		}
+
+		$said = '';
+		if ( $errors ) {
+			$said = self::scalar_value( $errors[0]['longMessage'] ?? '' );
+			if ( '' === $said ) {
+				$said = self::scalar_value( $errors[0]['message'] ?? '' );
+			}
+		}
+
+		$content = in_array( $status, self::MEDIA_CONTENT_STATUSES, true );
+		$limited = false;
+		if ( $picture && ! $content ) {
+			foreach ( array( 'too many requests', 'request limit', 'call limit', 'rate limit', 'quota', 'throttl' ) as $limit ) {
+				if ( false !== strpos( $words, $limit ) ) {
+					$limited = true;
+				}
+			}
+		}
+
+		if ( 429 === $status || in_array( '2001', $ids, true ) || $limited ) {
+			$code = 'rate_limited';
+		} elseif ( 401 === $status || 403 === $status ) {
+			$code = 'no_token';
+		} elseif ( $picture && $content && ( 400 !== $status || $media ) ) {
+			$code = 'upload_failed';
+		} else {
+			$code = 'upload_unavailable';
+		}
+
+		if ( '' === $said ) {
+			$said = $status > 0
+				/* translators: %d: an HTTP status code, e.g. 500 */
+				? sprintf( __( 'eBay\'s picture service answered HTTP %d', 'tcgiant-sync' ), $status )
+				: __( 'eBay\'s picture service gave no answer that could be read', 'tcgiant-sync' );
+		}
+		if ( 'no_token' === $code ) {
+			$said = rtrim( $said, '. ' ) . '. ' . __( 'If this site\'s eBay connection is missing the permission to upload pictures, reconnect eBay on the Settings screen.', 'tcgiant-sync' );
+		}
+
+		return new WP_Error( $code, $said, array_merge( $answer, array( 'status' => $status ) ) );
 	}
 
 	/**

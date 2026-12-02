@@ -141,7 +141,7 @@ const PUSHED_META = '_tcgiant_pushed_photos';
 function num( $tag, $n ) { return sprintf( '%sAAOSw%05d', $tag, $n ); }
 function z_url( $number ) { return 'https://i.ebayimg.com/00/s/MTYwMFgxMjAw/z/' . $number . '/$_57.JPG?set_id=8800005007'; }
 function g_url( $number ) { return 'https://i.ebayimg.com/images/g/' . $number . '/s-l1600.jpg'; }
-/** A photo's address on the website, and what UploadSiteHostedPictures answers for it. */
+/** A photo's address on the website, and what an upload answers for it (the Media API's imageUrl since 3.49.2). */
 function site( $id ) { return 'https://shop.example/wp-content/uploads/2026/10/coin-' . $id . '.jpg'; }
 function eps( $id ) { return 'https://i.ebayimg.com/00/s/MTYwMFgxMjAw/z/acoin' . $id . '/$_1.JPG?set_id=8800005007'; }
 function epss( array $ids ) { return array_map( 'eps', $ids ); }
@@ -755,6 +755,61 @@ foreach ( array(
 	unset( $API->refuse['coin-8452.jpg'] );
 	check( 'P11, ' . $why . ': coded ' . $said[1] . ', in eBay\'s words; refused, ' . ( $said[2] ? 'remembered' : 'not remembered - the next run tries again' ), array( $refusal->get_error_code(), $refusal->get_error_message(), code_of( $res ), '' !== (string) get_post_meta( 845, $memo, true ) ), array( $said[1], $said[0]['LongMessage'], 'relist_refused', $said[2] ) );
 }
+
+// 3.49.2: the upload is the Media API's, its refusals coded by
+// TCGiant_Sync_API::upload_refusal() from eBay's JSON and the HTTP status
+// (test-media-upload.php sends each through upload_picture() itself), or
+// given by request_with_retry() as before. Auto-Relist's memo is still
+// written only for upload_failed - since fix round 1 a 413, 415 or 422, or a
+// 400 with the Media API's own error, never getImage's - and file_missing;
+// every other passes, and the next run tries again.
+foreach ( array(
+	'a 400 refusing the picture (190203)'      => array( TCGiant_Sync_API::upload_refusal( array( 'errors' => array( array( 'errorId' => 190203, 'domain' => 'API_MEDIA', 'category' => 'REQUEST', 'message' => 'The image format is not supported.' ) ) ), 400 ), 'upload_failed', true ),
+	'no file to read'                          => array( new WP_Error( 'file_missing', 'Image file could not be read.' ), 'file_missing', true ),
+	'a 403 (the token\'s permission)'          => array( TCGiant_Sync_API::upload_refusal( array( 'errors' => array( array( 'errorId' => 1100, 'message' => 'Access denied', 'longMessage' => 'Insufficient permissions to fulfill the request.' ) ) ), 403 ), 'no_token', false ),
+	'a 401 with nothing said'                  => array( TCGiant_Sync_API::upload_refusal( array(), 401 ), 'no_token', false ),
+	'eBay\'s "Too many requests" (2001)'       => array( TCGiant_Sync_API::upload_refusal( array( 'errors' => array( array( 'errorId' => 2001, 'message' => 'Too many requests.' ) ) ), 400 ), 'rate_limited', false ),
+	'a 429, as request_with_retry() gives it'  => array( new WP_Error( 'rate_limited', 'eBay returned HTTP 429 (too many requests).', array( 'retry_after' => 30 ) ), 'rate_limited', false ),
+	'a 500 after three tries'                  => array( TCGiant_Sync_API::upload_refusal( array(), 500 ), 'upload_unavailable', false ),
+	'a 400 that is not JSON'                   => array( TCGiant_Sync_API::upload_refusal( array(), 400 ), 'upload_unavailable', false ),
+	'a 404, as the old call came to answer'   => array( TCGiant_Sync_API::upload_refusal( array(), 404 ), 'upload_unavailable', false ),
+	'eBay out of reach'                        => array( new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out after 60001 milliseconds' ), 'http_request_failed', false ),
+	'made, but no address given'               => array( new WP_Error( 'no_url', 'eBay did not return a picture URL.' ), 'no_url', false ),
+	'a 413 (the picture too large)'            => array( TCGiant_Sync_API::upload_refusal( array(), 413 ), 'upload_failed', true ),
+	'a 415 (its type)'                         => array( TCGiant_Sync_API::upload_refusal( array(), 415 ), 'upload_failed', true ),
+	'a 422'                                    => array( TCGiant_Sync_API::upload_refusal( array( 'errors' => array( array( 'errorId' => 190210, 'message' => 'The image could not be processed.' ) ) ), 422 ), 'upload_failed', true ),
+	'a 400 saying "request limit" (190207)'    => array( TCGiant_Sync_API::upload_refusal( array( 'errors' => array( array( 'errorId' => 190207, 'domain' => 'API_MEDIA', 'message' => 'The image exceeds the maximum request size limit; request limit is 12 MB.' ) ) ), 400 ), 'upload_failed', true ),
+	'a 400 from eBay\'s gateway (2004)'        => array( TCGiant_Sync_API::upload_refusal( array( 'errors' => array( array( 'errorId' => 2004, 'domain' => 'API_GATEWAY', 'message' => 'Invalid request' ) ) ), 400 ), 'upload_unavailable', false ),
+	'a 400, eBay\'s fault (APPLICATION)'       => array( TCGiant_Sync_API::upload_refusal( array( 'errors' => array( array( 'errorId' => 190001, 'domain' => 'API_MEDIA', 'category' => 'APPLICATION', 'message' => 'Internal error.' ) ) ), 400 ), 'upload_unavailable', false ),
+	'getImage\'s 400 (eBay has the picture)'   => array( TCGiant_Sync_API::upload_refusal( array( 'errors' => array( array( 'errorId' => 190203, 'domain' => 'API_MEDIA', 'message' => 'The image format is not supported.' ) ) ), 400, false ), 'upload_unavailable', false ),
+	'getImage\'s 413'                          => array( TCGiant_Sync_API::upload_refusal( array(), 413, false ), 'upload_unavailable', false ),
+) as $why => $said ) {
+	coin( 847, array( 8471, 8472 ) );
+	delete_post_meta( 847, $memo );
+	$GLOBALS['W']['images'][8471] = g_url( num( 'kr', 47 ) );
+	$API->refuse['coin-8472.jpg'] = $said[0];
+	list( $res ) = relist_now( 847, ended_answer( '110000000847', $SOLD ), 'Auto-Relist' );
+	unset( $API->refuse['coin-8472.jpg'] );
+	check( '3.49.2, ' . $why . ': coded ' . $said[1] . '; refused, ' . ( $said[2] ? 'remembered' : 'not remembered - the next run tries again' ), array( $said[0]->get_error_code(), code_of( $res ), '' !== (string) get_post_meta( 847, $memo, true ) ), array( $said[1], 'relist_refused', $said[2] ) );
+}
+check( 'the lasting refusals are these two and no others', TCGiant_Sync_Exporter::LASTING_UPLOAD_REFUSALS, array( 'upload_failed', 'file_missing' ) );
+
+// 3.49.2: an upload's address a relist sends that carries no picture number
+// TCGiant_Sync_Own_Photos::number() can read is said, in the relist's words,
+// once a relist - and again at the next one (its copy's cache cleared, so it
+// is uploaded again).
+$tcg_said = array();
+foreach ( array( 1, 2 ) as $tcg_run ) {
+	coin( 848, array( 8481, 8482 ) );
+	unset( $GLOBALS['W']['meta'][8482] );
+	$GLOBALS['W']['images'][8481] = g_url( num( 'ks', 48 ) );
+	$API->refuse['coin-8482.jpg'] = 'https://i.ebayimg.com/images/x/8482.jpg';
+	$tcg_from                     = count( $GLOBALS['W']['log'] );
+	list( $res, , $tcg_up )       = relist_now( 848, ended_answer( '110000000848', $SOLD ), 'Auto-Relist' );
+	unset( $API->refuse['coin-8482.jpg'] );
+	$tcg_said[] = array( code_of( $res ), $tcg_up, array_values( array_filter( warnings_since( $tcg_from ), function ( $w ) { return false !== strpos( $w, 'picture number' ); } ) ) );
+}
+check( '3.49.2: a relist whose upload\'s address carries no picture number: relisted, said in its words, once; the next relist says it again', $tcg_said, array_fill( 0, 2, array( 'relisted', array( 'coin-8482.jpg' ), array( 'Auto-Relist: photo #8482 was put on eBay at https://i.ebayimg.com/images/x/8482.jpg, an address TCGiant Sync cannot read eBay\'s picture number from, so a sync may download it back from eBay as a new photo.' ) ) ) );
 
 // A memo lasts RELIST_PHOTOS_MEMO_DAYS (fix round 2): one remembered by
 // mistake stops Auto-Relist a week at most.

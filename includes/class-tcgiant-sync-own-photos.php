@@ -4,7 +4,8 @@
  *
  * A push puts a product's photos on eBay, and eBay gives each a picture number
  * of its own. With "Host listing images on eBay?" on, the push uploads each
- * photo (UploadSiteHostedPictures) and eBay answers with the copy's address,
+ * photo (the Media API's createImageFromFile since 3.49.2, the Trading call
+ * UploadSiteHostedPictures before) and eBay answers with the copy's address,
  * which carries the number; with it off, the push sends the photos' addresses
  * on the website and eBay makes copies of them itself, under numbers the push
  * never sees - GetItem gives eBay's copies (PictureDetailsType: a self-hosted
@@ -171,7 +172,10 @@ class TCGiant_Sync_Own_Photos {
 	 * /images/g/<number>/s-l1600.jpg, or /z/<number>/$_57.JPG in the older form
 	 * the Trading API still sends - as TCGiant_Sync_Image_Localizer::
 	 * photo_file_name() reads it. Whatever the size asked for, and with or
-	 * without a query string, the number is the picture.
+	 * without a query string, the number is the picture. The address the
+	 * Media API gives an upload (3.49.2) is read the same way, in either
+	 * form; a push says when one carries no number this can read
+	 * (TCGiant_Sync_Exporter::eps_picture_url()).
 	 *
 	 * @param string $url An address.
 	 * @return string The number as eBay writes it, or '' for an address that is not on eBay's photo servers or carries none.

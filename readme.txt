@@ -4,7 +4,7 @@ Tags: ebay, woocommerce, sync, inventory, tcg
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 3.49.1
+Stable tag: 3.49.2
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -148,6 +148,12 @@ TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It
 7. Category auto-suggestion pills from product title.
 
 == Changelog ==
+
+= 3.49.2 - 2026-12-02 =
+* FIX: "Host listing images on eBay?" works again. eBay retired the old way of putting a photo on eBay (the Trading call UploadSiteHostedPictures; its date: 30 September 2026; by late October it answered only with an error, 404), and every upload failed: a push sent the photos from your website instead, a listing whose other photos were on eBay went without its new photos, a new listing whose main photo needed uploading was not sent, and a relist with changed photos was refused, Auto-Relist trying again at every run. Photos now go through eBay's Media API, which replaced it, and the listing gets eBay's address for each photo as before.
+* NOTE: Nothing that failed since October is tried again by itself. Push again any new listing that was not sent because its main photo could not be put on eBay, and use Update eBay Listing on any listing that kept its old photos for the same reason.
+* NOTE: A photo put on eBay is reused for up to 20 days, as before, but no later than a day before eBay would remove it if no listing used it, which eBay now says; if that is less than a day away, it is reused for an hour. Its picture number is kept as before, so the next sync does not download it back as a new photo; if eBay ever gives an address the number cannot be read from, the push says so in the log, naming it.
+* NOTE: Each photo put on eBay counts as one of your site's daily eBay calls, as before, and when the day's calls are spent, photos wait. If eBay refuses an upload because your eBay connection lacks the permission, the log says so in eBay's words: reconnect eBay on the Settings screen.
 
 = 3.49.1 - 2026-11-30 =
 * FIX: An order whose buyer closed their eBay account stays erased. When feedback for an order was still waiting to go and the buyer's personal data was removed meanwhile (3.48.0), the note TCGiant Sync added when the feedback went named the buyer's eBay username again. The feedback note now names the eBay order, never the buyer - "TCGiant Sync left positive feedback on eBay for the buyer of eBay order ..." - and so does its log line. No note or log line of the feedback or refund parts names a buyer, an email or an address.
@@ -1786,6 +1792,9 @@ TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It
 * Marketplace Account Deletion notification support.
 
 == Upgrade Notice ==
+
+= 3.49.2 =
+"Host listing images on eBay?" works again: eBay retired the old way of putting photos on eBay, and TCGiant Sync now uses eBay's Media API. Push again any new listing not sent since October because its main photo could not be put on eBay, and use Update eBay Listing on any listing that kept its old photos for the same reason.
 
 = 3.49.1 =
 Feedback notes and log lines now name the eBay order, never the buyer, and an order whose personal data has been removed gets no feedback (a refund made on eBay is still recorded on it). Nothing to set.

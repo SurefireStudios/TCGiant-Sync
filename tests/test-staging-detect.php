@@ -451,8 +451,12 @@ function wp_remote_request( $url, $args ) {
 	$method = strtoupper( (string) ( $args['method'] ?? 'GET' ) );
 	$path   = preg_replace( '#^https://api\.ebay\.com/#', '', (string) strtok( $url, '?' ) );
 	$GLOBALS['WIRE'][] = '' !== $call ? $call : $method . ' ' . $path;
+	// The Media API's picture upload (3.49.2): a 201 with the picture's address.
+	if ( 0 === strpos( (string) $url, 'https://apim.ebay.com/commerce/media/' ) ) {
+		return array( 'headers' => array(), 'response' => array( 'code' => 201 ), 'body' => json_encode( array( 'imageUrl' => 'https://i.ebayimg.com/images/g/AbCAAOSw00001/s-l1600.jpg' ) ) );
+	}
 	if ( '' !== $call ) {
-		$inner = 'UploadSiteHostedPictures' === $call ? '<SiteHostedPictureDetails><FullURL>https://i.ebayimg.com/00/s/x.jpg</FullURL></SiteHostedPictureDetails>' : '<ItemID>226100009999</ItemID>';
+		$inner = '<ItemID>226100009999</ItemID>';
 		return array( 'headers' => array(), 'response' => array( 'code' => 200 ), 'body' => '<?xml version="1.0" encoding="UTF-8"?><' . $call . 'Response xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>Success</Ack>' . $inner . '</' . $call . 'Response>' );
 	}
 	if ( 'GET' === $method && false !== strpos( $path, 'inventory_item/' ) ) {
@@ -548,7 +552,7 @@ switch ( $S['act'] ) {
 			'CompleteSale'                        => function () use ( $api ) { return $api->trading_api_request( 'CompleteSale', '<OrderID>12-34567-89012</OrderID>' ); },
 			'SetNotificationPreferences'          => function () use ( $api ) { return $api->trading_api_request( 'SetNotificationPreferences', '' ); },
 			'ReviseMyMessages, on no list at all' => function () use ( $api ) { return $api->trading_api_request( 'ReviseMyMessages', '' ); },
-			'UploadSiteHostedPictures'            => function () use ( $api, $picture ) { return $api->upload_picture( $picture ); },
+			'createImageFromFile (picture upload)' => function () use ( $api, $picture ) { return $api->upload_picture( $picture ); },
 			'POST, publishing an offer'           => function () use ( $api ) { return $api->request( 'sell/inventory/v1/offer/1/publish', 'POST', array( 'x' => 1 ) ); },
 			'DELETE, an inventory item'           => function () use ( $api ) { return $api->request( 'sell/inventory/v1/inventory_item/SKU-1', 'DELETE' ); },
 			'put, in lower case'                  => function () use ( $api ) { return $api->request( 'sell/inventory/v1/inventory_item/SKU-1', 'put', array( 'a' => 1 ) ); },
@@ -967,7 +971,7 @@ $put = $copy['calls']['Inventory API quantity update (PUT)'] ?? array();
 check( 'the Inventory API quantity update is refused', $put['outcome'] ?? null, 'staging_blocked' );
 check( '  after reading the item, which is all that reaches eBay', $put['wire'] ?? null, array( 'GET sell/inventory/v1/inventory_item/SKU-1' ) );
 check( 'a refused REST write does not set off a token refresh', $copy['calls']['POST, publishing an offer']['token'] ?? null, false );
-check( 'nor does a refused picture upload', $copy['calls']['UploadSiteHostedPictures']['token'] ?? null, false );
+check( 'nor does a refused picture upload', $copy['calls']['createImageFromFile (picture upload)']['token'] ?? null, false );
 check( 'a refusal is not counted against the day\'s eBay budget', array( $copy['count_before'] ?? null, $copy['count_after'] ?? null ), array( 0, 0 ) );
 check( 'seventeen refusals make one warning in the log, not seventeen', $copy['warnings'] ?? null, 1 );
 check( '  and no errors', $copy['errors'] ?? null, 0 );
@@ -1009,7 +1013,8 @@ $live = site( 'writes', array( 'home' => 'https://numismax.com', 'skus' => array
 check( 'the site is live', array( $live['staging'] ?? null, $live['reason'] ?? null ), array( false, '' ) );
 check( 'every one of those changes reaches eBay', ever_sent( $live['calls'] ?? array() ), array_keys( (array) ( $copy['calls'] ?? array() ) ) );
 check( '  the quantity update as a read and then the PUT', $live['calls']['Inventory API quantity update (PUT)']['wire'] ?? null, array( 'GET sell/inventory/v1/inventory_item/SKU-1', 'PUT sell/inventory/v1/inventory_item/SKU-1' ) );
-check( '  and every Trading call is counted, as before', $live['count_after'] ?? null, 13 );
+check( '  and every Trading call is counted, as before - and the picture upload, on the Media API since 3.49.2, counted as UploadSiteHostedPictures was (fix round 1)', $live['count_after'] ?? null, 13 );
+check( '  the picture upload, on the Media API, the address back', array( $live['calls']['createImageFromFile (picture upload)']['outcome'] ?? null, $live['calls']['createImageFromFile (picture upload)']['wire'] ?? null ), array( 'sent', array( 'POST https://apim.ebay.com/commerce/media/v1_beta/image/create_image_from_file' ) ) );
 check( '  with nothing logged as refused', array( $live['warnings'] ?? null, $live['blocked'] ?? null ), array( 0, 0 ) );
 $door = site( 'backstop' );
 check( 'the last door lets the live shop\'s PUT through', $door['calls']['PUT'] ?? null, array( 'outcome' => 'sent', 'wire' => 1 ) );

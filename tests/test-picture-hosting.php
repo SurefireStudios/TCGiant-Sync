@@ -3,7 +3,8 @@
  * Harness: a listing's photos are never a mix of eBay-hosted and website copies.
  *
  * With "Host listing images on eBay?" on, each photo was uploaded on its own
- * (UploadSiteHostedPictures). One that could not be - the day's call budget
+ * (UploadSiteHostedPictures; the Media API's createImageFromFile since
+ * 3.49.2, test-media-upload.php). One that could not be - the day's call budget
  * spent, eBay refusing the file, a timeout, or a file not on this server
  * because a CDN offloader took it or it was deleted - went as its address on
  * the website, beside the copies of the others that came from the 20-day EPS
@@ -91,7 +92,10 @@ function get_the_title( $id ) { return 'Photo ' . (int) $id; }
  * eBay, played, its picture upload too. An upload eBay is asked for is
  * recorded by file name and answered with a copy on eBay, unless $refuse names
  * the file. With $budget_left counting down to 0 the day's call budget is
- * spent, and the upload is refused before any call, as the real one does.
+ * spent, and the upload is refused before any call, as the real one does:
+ * each upload is one of the day's calls (UploadSiteHostedPictures until
+ * 3.49.2, the Media API's createImageFromFile since, counted the same way
+ * from 3.49.2 fix round 1).
  */
 class Picture_API extends Template_World_API {
 	public $uploads     = array();
@@ -674,7 +678,7 @@ list( $calls, $uploads, $warned, $result ) = pushed( $staging );
 check( 'a revise on a staging copy, both of the shop\'s photos refused: ReviseFixedPriceItem with no PictureDetails', array( $calls, picture_nodes( sent( 0 ) ) ), array( array( array( 'ReviseFixedPriceItem', array() ) ), 0 ) );
 check( '  one warning naming both, the revise refused too: the push fails with that refusal', array( $warned, is_wp_error( $result ) ? $result->get_error_code() : '' ), array( array( unchanged_warning( 703, array( 322 => $staged_why, 323 => $staged_why ) ) ), 'staging_blocked' ) );
 $env_src = (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-tcgiant-sync-environment.php' );
-check( '  the refusal played is the real one: write_block()\'s, asked by upload_picture() and trading_api_request()', array( substr_count( $api_src, "\$blocked = \$this->blocked_write( 'UploadSiteHostedPictures' );" ), substr_count( $api_src, '$blocked = $this->blocked_write( $call_name );' ), substr_count( $env_src, "return new WP_Error( 'staging_blocked', self::message( \$reason ), array(" ) ), array( 1, 1, 1 ) );
+check( '  the refusal played is the real one: write_block()\'s, asked by upload_picture() and trading_api_request()', array( substr_count( $api_src, "\$blocked = \$this->blocked_write( 'createImageFromFile' );" ), substr_count( $api_src, '$blocked = $this->blocked_write( $call_name );' ), substr_count( $env_src, "return new WP_Error( 'staging_blocked', self::message( \$reason ), array(" ) ), array( 1, 1, 1 ) );
 unset( $API->refuse['coin-322.jpg'], $API->refuse['coin-323.jpg'], $API->answers['ReviseFixedPriceItem'] );
 
 // An auction's listing: ReviseItem. One file offloaded and one upload refused.

@@ -1978,8 +1978,10 @@ class TCGiant_Sync_Exporter {
 		$this->build_for    = 'Push';
 		$this->read_missed  = null;
 		$this->aspects_read = array();
-		// And the uploads refused while deciding them (3.32.1 fix round 1).
+		// And the uploads refused while deciding them (3.32.1 fix round 1),
+		// and whether an upload's address without a number was said (3.49.2).
 		$this->upload_refusals = array();
+		$this->unnumbered_said = false;
 
 		$settings = $this->get_export_settings( $product->get_id() );
 
@@ -2746,8 +2748,10 @@ class TCGiant_Sync_Exporter {
 		$this->grade_said   = array();
 		$this->card_said    = array();
 		$this->build_for    = 'Verify';
-		// And the uploads refused while deciding them (3.32.1 fix round 1).
+		// And the uploads refused while deciding them (3.32.1 fix round 1),
+		// and whether an upload's address without a number was said (3.49.2).
 		$this->upload_refusals = array();
+		$this->unnumbered_said = false;
 
 		return $this->build_item_xml( $product, $settings );
 	}
@@ -8904,7 +8908,10 @@ class TCGiant_Sync_Exporter {
 	 * How long an uploaded eBay Picture Services URL stays valid for reuse.
 	 *
 	 * eBay keeps unreferenced pictures for a limited period, so the cache is
-	 * refreshed well inside that window rather than kept indefinitely.
+	 * refreshed well inside that window rather than kept indefinitely. Since
+	 * 3.49.2 eBay says when (the Media API's expirationDate): a copy eBay
+	 * removes sooner is cached until a day before then, an hour at least
+	 * (eps_picture_url()).
 	 */
 	const EPS_URL_TTL = 20 * DAY_IN_SECONDS;
 
@@ -9015,7 +9022,8 @@ class TCGiant_Sync_Exporter {
 			return '';
 		}
 
-		$uploaded = TCGiant_Sync_API::instance()->upload_picture( $file, get_the_title( $attachment_id ) );
+		$api      = TCGiant_Sync_API::instance();
+		$uploaded = $api->upload_picture( $file, get_the_title( $attachment_id ) );
 
 		if ( is_wp_error( $uploaded ) ) {
 			$reason                  = rtrim( $uploaded->get_error_message(), '. ' );
@@ -9023,17 +9031,54 @@ class TCGiant_Sync_Exporter {
 			return '';
 		}
 
+		// Cached EPS_URL_TTL from now - unless eBay removes an unused copy
+		// sooner (the Media API's expirationDate, 3.49.2): then dated back so
+		// the copy is stale a day before eBay removes it, and the next push
+		// uploads it again rather than send an address eBay no longer has.
+		// One eBay says it removes in under a day, or already has, is kept an
+		// hour all the same (fix round 1): the listing call that follows uses
+		// it at once, and a used picture stays; stale at once, every build
+		// would upload the photo again. The clock read once.
+		$now     = time();
+		$at      = $now;
+		$expires = $api->picture_expires();
+		if ( $expires > 0 ) {
+			$at = max( min( $now, $expires - DAY_IN_SECONDS - self::EPS_URL_TTL ), $now - self::EPS_URL_TTL + HOUR_IN_SECONDS );
+		}
+
 		update_post_meta( $attachment_id, '_tcgiant_eps_url', $uploaded );
 		update_post_meta( $attachment_id, '_tcgiant_eps_key', $stamp );
-		update_post_meta( $attachment_id, '_tcgiant_eps_time', time() );
+		update_post_meta( $attachment_id, '_tcgiant_eps_time', $at );
 
 		// And its number, kept beside any earlier one (3.30.4): the cache keeps
 		// the latest upload only, and a listing may still show an earlier one.
 		// The image batch knows the photo by every one of them.
 		TCGiant_Sync_Own_Photos::remember( $attachment_id, $uploaded );
 
+		// Without a number the next sync may download the copy back as a new
+		// photo - what 3.30.4 stopped - so an address it cannot be read from
+		// is said, naming it, once a push (3.49.2: the Media API's addresses
+		// are not shown in eBay's documentation).
+		if ( '' === TCGiant_Sync_Own_Photos::number( $uploaded ) && ! $this->unnumbered_said ) {
+			$this->unnumbered_said = true;
+			TCGiant_Sync_Logger::log( sprintf(
+				'%s: photo #%d was put on eBay at %s, an address TCGiant Sync cannot read eBay\'s picture number from, so a sync may download it back from eBay as a new photo.',
+				self::said_for( $this->build_for ),
+				$attachment_id,
+				$uploaded
+			), 'warning' );
+		}
+
 		return $uploaded;
 	}
+
+	/**
+	 * Whether this push has said that an upload's address carries no picture
+	 * number it can read (eps_picture_url(), 3.49.2): once a push.
+	 *
+	 * @var bool
+	 */
+	private $unnumbered_said = false;
 
 	/**
 	 * The photos a listing sends: the featured image, then the gallery, up to
@@ -9437,9 +9482,11 @@ class TCGiant_Sync_Exporter {
 	 * Upload refusals that stay as they are until the photo changes: eBay
 	 * refused the picture itself (upload_failed: TCGiant_Sync_API::
 	 * upload_picture() gives its call limit, a token it will not take and a
-	 * failure on its side codes of their own since fix round 2), or there is
-	 * no file to read. Any other - the day's calls spent, no token, eBay out
-	 * of reach - passes.
+	 * failure on its side codes of their own since fix round 2; since
+	 * 3.49.2, on the Media API, upload_failed is an HTTP 413, 415 or 422, or
+	 * a 400 carrying the Media API's own error, and never getImage's answer -
+	 * TCGiant_Sync_API::upload_refusal()), or there is no file to read. Any
+	 * other - the day's calls spent, no token, eBay out of reach - passes.
 	 */
 	const LASTING_UPLOAD_REFUSALS = array( 'upload_failed', 'file_missing' );
 
@@ -9555,6 +9602,7 @@ class TCGiant_Sync_Exporter {
 		// kept), and said in the relist's own words.
 		$this->relist_decided_photos = true;
 		$this->upload_refusals       = array();
+		$this->unnumbered_said       = false;
 		$was                         = $this->build_for;
 		$this->build_for             = (string) $source;
 
