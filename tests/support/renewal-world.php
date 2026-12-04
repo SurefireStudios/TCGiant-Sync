@@ -38,7 +38,7 @@ $WRITES     = array(); // every post meta write: id, key
 $SAVES      = array(); // product id => WooCommerce saves
 $QUEUE      = array();
 $HOOKS      = array();
-$EBAY       = array( 'connected' => true, 'at_ceiling' => false, 'oos' => 'false', 'prefs' => array() );
+$EBAY       = array( 'connected' => true, 'at_ceiling' => false, 'oos' => 'false', 'prefs' => array(), 'old_oos' => 'false', 'old_prefs' => array() );
 $AUTOLOAD   = array(); // option => the autoload it was written with
 $NEXT_ID    = 5000;
 $SAVE_FAILS = array(); // product ids whose next save returns 0
@@ -536,15 +536,47 @@ class Scripted_eBay extends TCGiant_Sync_API {
 	public function get_remaining_daily_budget() { return 40000; }
 	public function is_daily_budget_exhausted() { return $GLOBALS['EBAY']['at_ceiling']; }
 	/**
-	 * Everything else that would go out: GetUserPreferences is answered as
-	 * $EBAY['oos'] says - 'true', 'false', '' (eBay leaves the field out) or
-	 * a WP_Error - and recorded with its request.
+	 * The Account API's getOptedInPrograms (3.51.0), the Out-of-Stock
+	 * question, answered as request() would give eBay's answer back, as
+	 * $EBAY['oos'] says - 'true' (OUT_OF_STOCK_CONTROL among the seller's
+	 * programs), 'false' (a list without it), '' (an answer with no list of
+	 * programs), an array (eBay's answer itself, as given) or a WP_Error -
+	 * and recorded with its request: endpoint,
+	 * method, body, parameters, and whether request() was to log its errors.
+	 * No other REST call is made here.
+	 */
+	public function request( $endpoint, $method = 'GET', $body = array(), $params = array(), $log_errors = true ) {
+		if ( 'sell/account/v1/program/get_opted_in_programs' !== $endpoint ) {
+			return new WP_Error( 'harness', 'unexpected eBay REST call ' . $endpoint );
+		}
+		$GLOBALS['EBAY']['wire'][]  = 'getOptedInPrograms';
+		$GLOBALS['EBAY']['prefs'][] = array( $endpoint, $method, $body, $params, $log_errors );
+		$oos = $GLOBALS['EBAY']['oos'];
+		if ( is_wp_error( $oos ) || is_array( $oos ) ) {
+			return $oos;
+		}
+		if ( 'true' === $oos ) {
+			return array( 'programs' => array( array( 'programType' => 'SELLING_POLICY_MANAGEMENT' ), array( 'programType' => 'OUT_OF_STOCK_CONTROL' ) ) );
+		}
+		return 'false' === $oos ? array( 'programs' => array( array( 'programType' => 'SELLING_POLICY_MANAGEMENT' ) ) ) : array( 'warnings' => array() );
+	}
+	/**
+	 * Everything else that would go out: GetUserPreferences, which the
+	 * Out-of-Stock question falls back to when eBay refuses getOptedInPrograms
+	 * the token's scope (3.51.0; until then it was the question), is answered
+	 * as $EBAY['old_oos'] says - 'true', 'false', '' (eBay leaves the field
+	 * out) or a WP_Error - and recorded with its request. At the day's call
+	 * ceiling it is refused before eBay, as trading_api_request() refuses a
+	 * Trading call there, and not recorded.
 	 */
 	public function trading_api_request( $call_name, $xml_body, $allow_retry = true, $max_body_bytes = 0 ) {
+		if ( 'GetUserPreferences' === $call_name && $GLOBALS['EBAY']['at_ceiling'] ) {
+			return new WP_Error( 'rate_limited', 'Daily API call budget exhausted. Will resume tomorrow.', array( 'daily_budget' => true ) );
+		}
 		$GLOBALS['EBAY']['wire'][] = $call_name;
 		if ( 'GetUserPreferences' === $call_name ) {
-			$GLOBALS['EBAY']['prefs'][] = $xml_body;
-			$oos = $GLOBALS['EBAY']['oos'];
+			$GLOBALS['EBAY']['old_prefs'][] = $xml_body;
+			$oos = $GLOBALS['EBAY']['old_oos'];
 			if ( is_wp_error( $oos ) ) {
 				return $oos;
 			}
@@ -681,7 +713,7 @@ function fresh_shop( array $settings = array() ) {
 	$GLOBALS['NEXT_ID']     = 5000;
 	$GLOBALS['AUTOLOAD']    = array();
 	// Out-of-Stock control off, as eBay says it, unless a test says otherwise.
-	$GLOBALS['EBAY']        = array( 'items' => array(), 'answers' => array(), 'get_items' => array(), 'window' => array(), 'event_over' => array(), 'event_reads' => 0, 'wire' => array(), 'from' => '', 'oos' => 'false', 'prefs' => array(), 'at_ceiling' => false, 'connected' => true, 'mod' => array(), 'windows' => array() );
+	$GLOBALS['EBAY']        = array( 'items' => array(), 'answers' => array(), 'get_items' => array(), 'window' => array(), 'event_over' => array(), 'event_reads' => 0, 'wire' => array(), 'from' => '', 'oos' => 'false', 'prefs' => array(), 'old_oos' => 'false', 'old_prefs' => array(), 'at_ceiling' => false, 'connected' => true, 'mod' => array(), 'windows' => array() );
 	@unlink( trailingslashit( $GLOBALS['UPLOADS'] ) . 'tcgiant_sync.lock' );
 	new_request();
 }

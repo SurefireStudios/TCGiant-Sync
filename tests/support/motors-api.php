@@ -40,9 +40,15 @@ class Motors_API extends Template_World_API {
 	public $site_answers = array();
 
 	public function trading_api_request( $call_name, $xml_body, $allow_retry = true, $max_body_bytes = 0 ) {
-		// The identifiers' metadata reads (3.30.3) are template-world's
-		// $lookups, never a listing call here.
-		if ( in_array( $call_name, array( 'GetCategoryFeatures', 'GeteBayDetails' ), true ) ) {
+		if ( 'GeteBayDetails' === $call_name ) {
+			// Asked by nothing since 3.51.0: asked again, it fails the harness.
+			check( 'harness: GeteBayDetails, asked by nothing since 3.51.0, was asked', $call_name, 'nothing' );
+			return new WP_Error( 'harness', 'unexpected eBay call ' . $call_name );
+		}
+		// GetCategoryFeatures, the identifiers' other metadata read (3.30.3,
+		// asked by nothing since 3.31.1), is template-world's $lookups, never
+		// a listing call here.
+		if ( 'GetCategoryFeatures' === $call_name ) {
 			return parent::trading_api_request( $call_name, $xml_body, $allow_retry, $max_body_bytes );
 		}
 		$at            = $call_name . '@' . $this->request_site_id();

@@ -662,12 +662,19 @@ class Recording_eBay extends TCGiant_Sync_API {
 			return ( $c[1] ?? null ) === (string) $item_id;
 		} ) );
 	}
-	// The two metadata reads a new listing's product identifiers make
-	// (3.30.3): kept apart from the calls, and answered as eBay does for a
-	// category it says nothing of, as template-world.php plays them.
+	// GetCategoryFeatures, a metadata read a new listing's product
+	// identifiers made (3.30.3; asked by nothing since 3.31.1): kept apart
+	// from the calls, and answered as eBay does for a category it says
+	// nothing of, as template-world.php plays it. GeteBayDetails, the other,
+	// fails the harness.
 	public $lookups = array();
 	public function trading_api_request( $call_name, $xml_body, $allow_retry = true, $max_body_bytes = 0 ) {
-		if ( in_array( $call_name, array( 'GetCategoryFeatures', 'GeteBayDetails' ), true ) ) {
+		if ( 'GeteBayDetails' === $call_name ) {
+			// Asked by nothing since 3.51.0: asked again, it fails the harness.
+			check( 'harness: GeteBayDetails, asked by nothing since 3.51.0, was asked', $call_name, 'nothing' );
+			return new WP_Error( 'harness', 'unexpected eBay call ' . $call_name );
+		}
+		if ( 'GetCategoryFeatures' === $call_name ) {
 			$this->lookups[] = $call_name;
 			return array( 'Ack' => 'Success' );
 		}

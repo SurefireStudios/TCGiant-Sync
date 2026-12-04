@@ -30,8 +30,9 @@
  *   product ID exists for the product". GeteBayDetails is deprecated, to be
  *   decommissioned on 15 March 2027, and its migration guide moves this field
  *   to no new method - "Static information; product identifier guidance is
- *   documented per marketplace language" - so eBay's own table of it
- *   (UNAVAILABLE_TEXT) is what a site gets when the call cannot answer.
+ *   documented per marketplace language". 3.30.3 asked it, with eBay's own
+ *   table of the text (UNAVAILABLE_TEXT) for when it could not answer; since
+ *   3.51.0 the table is all there is, and nothing is asked.
  * - Which identifiers a category requires: GetCategoryFeatures' UPCEnabled,
  *   EANEnabled and ISBNEnabled (Disabled, Enabled or Required). That call is
  *   deprecated too, and its guide maps the three to the Taxonomy API's
@@ -66,12 +67,12 @@
  * shop's case is mended where the item specifics do not say, and later
  * pushes in the category send it the first time.
  *
- * Calls this adds, each cached per site: GeteBayDetails once a week for the
- * site a "Does not apply" goes to, an hour after it fails. The item
- * specifics are the push's own read. A refusal eBay names an identifier in
- * costs the one call sent again. (3.30.3 also asked GetCategoryFeatures once
- * a week a category; 3.31.1 asks it nothing, and deletes what was kept of
- * its answers - forget_category_features().)
+ * Calls this adds: none of its own. The item specifics are the push's own
+ * read. A refusal eBay names an identifier in costs the one call sent again.
+ * (3.30.3 also asked GetCategoryFeatures once a week a category, and
+ * GeteBayDetails once a week a site a "Does not apply" went to; 3.31.1 asks
+ * the first nothing, and 3.51.0 the second, and each deletes what was kept
+ * of its answers - forget_category_features(), forget_unavailable_texts().)
  *
  * @package TCGiant_Sync
  * @license GPL-2.0-or-later
@@ -117,8 +118,15 @@ class TCGiant_Sync_Identifiers {
 	/** That they were deleted (3.31.1): the version that did it. */
 	const FEATURES_FORGOTTEN_OPTION = 'tcgiant_sync_gtin_req_forgotten';
 
-	/** GeteBayDetails' ProductIdentifierUnavailableText, by site: tcgiant_gtin_text_<site>. */
+	/**
+	 * What 3.30.3 kept of GeteBayDetails' ProductIdentifierUnavailableText,
+	 * by site: tcgiant_gtin_text_<site>. Read by nothing since 3.51.0; named
+	 * only so forget_unavailable_texts() can delete them.
+	 */
 	const TEXT_TRANSIENT = 'tcgiant_gtin_text_';
+
+	/** That they were deleted (3.51.0): the version that did it. */
+	const TEXT_FORGOTTEN_OPTION = 'tcgiant_sync_gtin_text_forgotten';
 
 	/** What eBay's own refusals taught of a category, by site: tcgiant_gtin_learnt_<site>_<category> (fix round 1). */
 	const LEARNT_TRANSIENT = 'tcgiant_gtin_learnt_';
@@ -132,11 +140,8 @@ class TCGiant_Sync_Identifiers {
 	 */
 	const MISSING_PATTERN = '/\bThe (?:item specific )?(UPC|EAN|ISBN)(?: field)? is missing\b/i';
 
-	/** How long an answer is kept: a week, as eBay recommends for GeteBayDetails. */
+	/** How long what eBay's refusals taught of a category is kept: a week. */
 	const KEEP_SECONDS = 604800;
-
-	/** How long a call that failed is not asked again: GeteBayDetails. */
-	const FAILED_SECONDS = 3600;
 
 	/** A product a 14-digit GTIN was said of, a month: tcgiant_gtin14_<product> (fix round 2). */
 	const GTIN14_TRANSIENT = 'tcgiant_gtin14_';
@@ -147,9 +152,9 @@ class TCGiant_Sync_Identifiers {
 	/**
 	 * eBay's own "no identifier" text by site ID, from its Product Identifier
 	 * Text reference (developer.ebay.com, api-docs/sell/static/inventory/
-	 * product-identifier-text.html, read 2026-11-04): what a site gets when
-	 * GeteBayDetails cannot be asked. eBay Hong Kong is left out: the page's
-	 * text for it is not readable.
+	 * product-identifier-text.html, read 2026-11-04): what a site gets, and
+	 * since 3.51.0 the only source of it (GeteBayDetails is not asked). eBay
+	 * Hong Kong is left out: the page's text for it is not readable.
 	 */
 	const UNAVAILABLE_TEXT = array(
 		'0'   => 'Does not apply',      // eBay US.
@@ -312,9 +317,10 @@ class TCGiant_Sync_Identifiers {
 	// -------------------------------------------------------------------------
 
 	/**
-	 * The site a listing's category is asked about: eBay Motors' for a
-	 * listing that goes there (TCGiant_Sync_Exporter::settle_motors()'s
-	 * _request_site), the shop's marketplace's otherwise.
+	 * The site a listing's category is asked about and taught for, and whose
+	 * "no identifier" text it is sent: eBay Motors' for a listing that goes
+	 * there (TCGiant_Sync_Exporter::settle_motors()'s _request_site), the
+	 * shop's marketplace's otherwise.
 	 *
 	 * @param array $settings Settled export settings.
 	 * @return string X-EBAY-API-SITEID.
@@ -351,6 +357,33 @@ class TCGiant_Sync_Identifiers {
 			"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s",
 			addcslashes( '_transient_' . self::FEATURES_TRANSIENT, '_%\\' ) . '%',
 			addcslashes( '_transient_timeout_' . self::FEATURES_TRANSIENT, '_%\\' ) . '%'
+		) );
+	}
+
+	/**
+	 * Delete what 3.30.3 kept of GeteBayDetails' "no identifier" text, by
+	 * site (3.51.0), once: nothing reads it now that the call is not made.
+	 * As forget_category_features() does: their rows in the options table,
+	 * each with its timeout; on a host with a persistent object cache they go
+	 * when they expire - a week at most - read by nothing meanwhile.
+	 *
+	 * Recorded first, so two requests do not both run it.
+	 *
+	 * @return void
+	 */
+	public static function forget_unavailable_texts() {
+		if ( '3.51.0' === get_option( self::TEXT_FORGOTTEN_OPTION, '' ) ) {
+			return;
+		}
+		update_option( self::TEXT_FORGOTTEN_OPTION, '3.51.0', true );
+
+		global $wpdb;
+		// The LIKE patterns escaped as wpdb::esc_like() escapes them.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$wpdb->query( $wpdb->prepare(
+			"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s",
+			addcslashes( '_transient_' . self::TEXT_TRANSIENT, '_%\\' ) . '%',
+			addcslashes( '_transient_timeout_' . self::TEXT_TRANSIENT, '_%\\' ) . '%'
 		) );
 	}
 
@@ -507,30 +540,16 @@ class TCGiant_Sync_Identifiers {
 	}
 
 	/**
-	 * eBay's own "no identifier" text for a site: GeteBayDetails' kept a
-	 * week, or eBay's documented one (UNAVAILABLE_TEXT) when it cannot be
-	 * asked. '' for a site eBay documents none for.
+	 * eBay's own "no identifier" text for a site: its documented one
+	 * (UNAVAILABLE_TEXT), or '' for a site eBay documents none for. Nothing
+	 * is asked of eBay (3.51.0; 3.30.3 asked GeteBayDetails, kept its answer
+	 * a week, and fell back on the table), and nothing kept is read.
 	 *
 	 * @param string $site_id X-EBAY-API-SITEID.
 	 * @return string
 	 */
 	public static function unavailable_text( $site_id ) {
-		$site_id = preg_replace( '/[^0-9]/', '', (string) $site_id );
-		$key     = self::TEXT_TRANSIENT . $site_id;
-		$kept    = get_transient( $key );
-		if ( is_array( $kept ) ) {
-			return '' !== (string) ( $kept['text'] ?? '' ) ? (string) $kept['text'] : (string) ( self::UNAVAILABLE_TEXT[ $site_id ] ?? '' );
-		}
-
-		$answer = TCGiant_Sync_API::instance()->get_identifier_unavailable_text( $site_id );
-		if ( is_wp_error( $answer ) || '' === trim( (string) $answer ) ) {
-			set_transient( $key, array( 'text' => '' ), self::FAILED_SECONDS );
-			return (string) ( self::UNAVAILABLE_TEXT[ $site_id ] ?? '' );
-		}
-
-		$text = trim( (string) $answer );
-		set_transient( $key, array( 'text' => $text ), self::KEEP_SECONDS );
-		return $text;
+		return (string) ( self::UNAVAILABLE_TEXT[ preg_replace( '/[^0-9]/', '', (string) $site_id ) ] ?? '' );
 	}
 
 	// -------------------------------------------------------------------------

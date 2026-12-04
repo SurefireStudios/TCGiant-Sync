@@ -4,7 +4,7 @@ Tags: ebay, woocommerce, sync, inventory, tcg
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 3.50.0
+Stable tag: 3.51.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -152,6 +152,12 @@ TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It
 7. Category auto-suggestion pills from product title.
 
 == Changelog ==
+
+= 3.51.0 - 2026-12-04 =
+* CHANGE: eBay retires its Trading API, which TCGiant Sync uses for most of its work, on 30 June 2027. Two of its calls go now, needing nothing new from your eBay connection: whether your eBay Out-of-Stock control is on is now asked of eBay's Account API, and the text sent for a product with no UPC, EAN or ISBN ("Does not apply", in the listing site's language) comes from eBay's own published list, with no call at all.
+* NOTE: The Out-of-Stock question is still asked at most once a day, and only when a renewal needs it. It no longer counts as one of your site's daily eBay calls, so it is asked even when the day's calls are spent. If eBay refuses it for your connection's permissions, the old Trading call is asked instead, as before, and the log says so once a day. When eBay says the control is off, the log now says so too.
+* NOTE: While eBay's old call still answers, an "off" from the new one where eBay last said "on" is checked with the old call first. If the two disagree, "on" is kept (the safe side: those renewals are read in full) and the log says so once a day. If the check cannot be made that day, those renewals are read in full and it is checked again the next day.
+* NOTE: Nothing to set, and no need to reconnect eBay.
 
 = 3.50.0 - 2026-12-04 =
 * NEW: "Show eBay's condition on products" (Settings, Import Settings; No unless you choose Yes). Each product imported from eBay gets two attributes, shown on its page: "Condition", eBay's condition for the listing ("Used", "New with box"; for a trading card or coin the condition TCGiant Sync knows it by, such as "Near Mint or Better" or "Graded - PSA 9"), and "Condition Notes", the seller's note about it, when the listing has one. They are kept up to date at each sync that reads the whole listing, and a note taken off on eBay comes off the product the next time that listing is read on its own (as Sync Specific Items does); Fetch Inventory adds and updates them but never takes one off, and a card's grade or a note its pages leave out is filled in or updated the next time that listing is read on its own. Whatever "Overwrite Attributes" says, only these two are written; every other attribute follows its rules as before.
@@ -1801,6 +1807,9 @@ TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It
 * Marketplace Account Deletion notification support.
 
 == Upgrade Notice ==
+
+= 3.51.0 =
+Two eBay calls move off eBay's Trading API, which eBay retires in June 2027: the Out-of-Stock question now goes to eBay's Account API, and the text for a product with no UPC, EAN or ISBN comes from eBay's own list. Nothing to set, no reconnect.
 
 = 3.50.0 =
 New, off unless you turn it on: "Show eBay's condition on products" adds eBay's condition and the seller's condition note to each imported product, kept up to date at each sync and never sent back to eBay. Nothing changes until you choose Yes.

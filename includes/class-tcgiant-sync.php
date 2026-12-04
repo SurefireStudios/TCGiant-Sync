@@ -111,6 +111,9 @@ final class TCGiant_Sync {
 		// What 3.30.3 kept of GetCategoryFeatures' answers, which nothing
 		// reads since 3.31.1: deleted once.
 		add_action( 'init', array( 'TCGiant_Sync_Identifiers', 'forget_category_features' ) );
+		// And of GeteBayDetails' "no identifier" text, which nothing reads
+		// since 3.51.0: deleted once.
+		add_action( 'init', array( 'TCGiant_Sync_Identifiers', 'forget_unavailable_texts' ) );
 
 		// Initialize Admin.
 		if ( is_admin() ) {

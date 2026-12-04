@@ -14,9 +14,11 @@
  * Here the real TCGiant_Sync_Exporter, TCGiant_Sync_Identifiers,
  * TCGiant_Sync_Motors and TCGiant_Sync_API push, with eBay played
  * (support/motors-api.php): each listing call with the site header the real
- * API class would send it with, and the metadata read this adds -
- * GeteBayDetails - recorded apart, as "Call@site", with its body, and
- * answered by site (support/template-world.php).
+ * API class would send it with, and any metadata read recorded apart, as
+ * "Call@site", with its body, and answered by site
+ * (support/template-world.php). Since 3.51.0 there is none: GeteBayDetails,
+ * which 3.30.3 asked for eBay's text for "none", is asked no more - the text
+ * is eBay's documented one for the site.
  *
  * 3.31.1: GetCategoryFeatures, which 3.30.3 asked too, answered eBay's live
  * API with no XML at all on 2026-11-04, and is asked no more. A category's
@@ -26,8 +28,9 @@
  *
  * Proved:
  *  - request bodies on eBay US (a UPC; "Does not apply"), eBay Motors (the
- *    shop's own case), eBay Germany and the UK (an EAN; "Nicht zutreffend"
- *    from a GeteBayDetails answer kept from before), a book (an ISBN), a
+ *    shop's own case), eBay Germany and the UK (an EAN; eBay's documented
+ *    "Nicht zutreffend", a GeteBayDetails answer kept by 3.30.3 ignored), a
+ *    book (an ISBN), a
  *    variation listing, a category that requires none, and one whose
  *    requirement eBay could not give (nothing sent);
  *  - the Updates send none, pushed or imported (fix round 1), and nor does a
@@ -41,8 +44,9 @@
  *    parent's; a 14-digit GTIN not sent, the product taken as having none,
  *    said once; Check with eBay's words for the push's own refusal;
  *  - the refusal before eBay, and a product's own choice over the setting;
- *  - GeteBayDetails: its body, its site, kept a week, an hour when it
- *    fails, eBay's documented text when it cannot answer;
+ *  - 3.51.0: GeteBayDetails asked by nothing - eBay's documented text for
+ *    each site, '' for a site it documents none for - and what 3.30.3 kept
+ *    of its answers ignored, and deleted once, by its own LIKE patterns;
  *  - 3.31.1: GetCategoryFeatures asked by no push, Verify, Update or relist
  *    here, nor anywhere in the plugin; its kept answers deleted once, by
  *    their own LIKE patterns, and never read; its log line gone;
@@ -205,7 +209,7 @@ function requires( array $types ) {
 	}
 	return $aspects;
 }
-/** GeteBayDetails' ProductDetails answer. */
+/** GeteBayDetails' ProductDetails answer, as eBay would give it: to nothing since 3.51.0, which asks it no more. */
 function details( $text ) {
 	return array( 'Ack' => 'Success', 'ProductDetails' => array( 'ProductIdentifierUnavailableText' => $text ) );
 }
@@ -283,7 +287,9 @@ echo "\nEBAY US: A UPC, AND EBAY'S \"DOES NOT APPLY\" WHERE ONE IS REQUIRED\n" .
 shop( 'EBAY_US', '31387' );
 fresh_ebay();
 $API->aspects                            = requires( array( 'UPC' ) );
-$API->lookup_answers['GeteBayDetails@0'] = details( 'Does not apply' );
+// GeteBayDetails would answer, with words eBay documents for no site: since
+// 3.51.0 nothing asks it, so they are never sent.
+$API->lookup_answers['GeteBayDetails@0'] = details( 'Not what eBay documents' );
 
 list( $res, $sites, $looked, $calls ) = push( item( 101, array( '_ebay_export_identifier' => '036000291452' ) ) );
 check( 'a product with its UPC: listed, the UPC in ProductListingDetails, with IncludeeBayProductDetails false', array( code_of( $res ), $sites, pld( $calls[0][1] ?? '' ) ), array( 'created', array( 'AddFixedPriceItem@0' ), $UPC_PLD ) );
@@ -291,16 +297,16 @@ check( '  nothing asked of eBay for it: a product with an identifier needs no re
 check( '  placed after the item specifics', strpos( $calls[0][1], '</ItemSpecifics>' ) < strpos( $calls[0][1], '<ProductListingDetails>' ), true );
 
 list( $res, $sites, $looked, $calls ) = push( item( 102 ) );
-check( 'one with none, in a category whose item specifics require a UPC: eBay asked only its text for "none" - never GetCategoryFeatures (3.31.1)', array( code_of( $res ), $sites, $looked ), array( 'created', array( 'AddFixedPriceItem@0' ), array( 'GeteBayDetails@0' ) ) );
+check( 'one with none, in a category whose item specifics require a UPC: eBay asked nothing - never GetCategoryFeatures (3.31.1), nor its text for "none" (3.51.0)', array( code_of( $res ), $sites, $looked ), array( 'created', array( 'AddFixedPriceItem@0' ), array() ) );
 check( '  sent eBay\'s "Does not apply" for the UPC, and nothing for EAN or ISBN', pld( $calls[0][1] ?? '' ), $DNA_PLD );
-check( '  GeteBayDetails\' request, byte for byte', $API->lookups[0][1], '<DetailName>ProductDetails</DetailName>' );
+check( '  the text eBay documents for site 0, with no call: GeteBayDetails, which would answer, never asked', array( $API->lookups, TCGiant_Sync_Identifiers::unavailable_text( '0' ) ), array( array(), 'Does not apply' ) );
 check( '  said once, as info', logged( 'Push: WC #102 has no UPC, EAN or ISBN, and eBay requires UPC in category 31387, so eBay\'s own "Does not apply" was sent for it.' ), 'info' );
 check( '  and no GetCategoryFeatures line: 3.30.3\'s "eBay requires ... (GetCategoryFeatures), kept a week." is gone', logged( '(GetCategoryFeatures)' ), null );
 $dna_body = (string) ( $calls[0][1] ?? '' );
 
 list( $res, $sites, $looked, $calls ) = push( item( 103 ) );
-check( 'a second in the same category: nothing asked again, eBay\'s text kept a week', array( code_of( $res ), $looked, pld( $calls[0][1] ?? '' ) ), array( 'created', array(), $DNA_PLD ) );
-check( '  nothing kept of GetCategoryFeatures, the text under the site', array( isset( $GLOBALS['W']['transients']['tcgiant_gtin_req_0_31387'] ), $GLOBALS['W']['transients']['tcgiant_gtin_text_0']['text'] ?? null ), array( false, 'Does not apply' ) );
+check( 'a second in the same category: nothing asked, the same text', array( code_of( $res ), $looked, pld( $calls[0][1] ?? '' ) ), array( 'created', array(), $DNA_PLD ) );
+check( '  nothing kept of GetCategoryFeatures, nor of eBay\'s text (3.51.0)', array( isset( $GLOBALS['W']['transients']['tcgiant_gtin_req_0_31387'] ), isset( $GLOBALS['W']['transients']['tcgiant_gtin_text_0'] ) ), array( false, false ) );
 $API->aspects = requires( array() );
 list( $res, , , $calls ) = push( item( 102 ) );
 check( '  the same product where the item specifics require none: the same body, byte for byte, without ProductListingDetails', array( pld( $calls[0][1] ?? '' ), no_uuid( $calls[0][1] ?? '' ) === no_uuid( without_pld( $dna_body ) ) ), array( null, true ) );
@@ -333,10 +339,10 @@ echo "\nTHE SHOP'S CASE: EBAY US, AN EBAY MOTORS PARTS & ACCESSORIES CATEGORY\n"
 shop( 'EBAY_US', '33564' );
 fresh_ebay();
 $API->tree_aspects['100']['33564']         = requires( array( 'UPC' ) );
-$API->lookup_answers['GeteBayDetails@100'] = details( 'Does not apply' );
+$API->lookup_answers['GeteBayDetails@100'] = details( 'Not what eBay documents' );
 list( $res, $sites, $looked, $calls ) = push( item( 201 ) );
 check( 'a caliper with no UPC in 33564, eBay Motors\' item specifics requiring one: listed on eBay Motors with "Does not apply" for the UPC', array( code_of( $res ), $sites, pld( $calls[0][1] ?? '' ) ), array( 'created', array( 'AddFixedPriceItem@100' ), $DNA_PLD ) );
-check( '  eBay Motors\' text asked of its site, 100, where it is; nothing else', $looked, array( 'GeteBayDetails@100' ) );
+check( '  eBay Motors\' text, site 100\'s in eBay\'s table: nothing asked', $looked, array() );
 list( $res, $sites, $looked, $calls ) = push( item( 202, array( '_ebay_export_identifier' => '036000291452' ) ) );
 check( '  one with its UPC: the UPC', array( code_of( $res ), pld( $calls[0][1] ?? '' ), $looked ), array( 'created', $UPC_PLD, array() ) );
 
@@ -346,35 +352,32 @@ echo "\nEBAY GERMANY AND THE UK: AN EAN, AND EBAY'S OWN WORDS FOR NONE\n" . str_
 shop( 'EBAY_DE', '9355', array( 'export_location' => 'Berlin', 'export_postal_code' => '10115' ) );
 fresh_ebay();
 $API->aspects = requires( array( 'EAN' ) );
-// GeteBayDetails' answer for eBay Germany kept from an earlier push.
-set_transient( 'tcgiant_gtin_text_77', array( 'text' => 'Nicht zutreffend' ), 604800 );
+// What 3.30.3 kept of GeteBayDetails' answer for eBay Germany: ignored
+// since 3.51.0 (and deleted once, on init - below).
+set_transient( 'tcgiant_gtin_text_77', array( 'text' => 'Kept by 3.30.3' ), 604800 );
 list( $res, $sites, $looked, $calls ) = push( item( 301, array( '_ebay_export_identifier' => '4006381333931' ) ) );
 check( 'eBay Germany, a product with its EAN: AddFixedPriceItem with 77, the EAN', array( code_of( $res ), $sites, pld( $calls[0][1] ?? '' ) ), array( 'created', array( 'AddFixedPriceItem@77' ), "\t<EAN>4006381333931</EAN>\n\t<IncludeeBayProductDetails>false</IncludeeBayProductDetails>\n" ) );
 list( $res, $sites, $looked, $calls ) = push( item( 302 ) );
-check( '  one with none: eBay Germany\'s own "Nicht zutreffend" for the EAN, from the GeteBayDetails answer kept', array( code_of( $res ), pld( $calls[0][1] ?? '' ) ), array( 'created', "\t<EAN>Nicht zutreffend</EAN>\n\t<IncludeeBayProductDetails>false</IncludeeBayProductDetails>\n" ) );
+check( '  one with none: eBay Germany\'s documented "Nicht zutreffend" for the EAN, never the answer 3.30.3 kept', array( code_of( $res ), pld( $calls[0][1] ?? '' ) ), array( 'created', "\t<EAN>Nicht zutreffend</EAN>\n\t<IncludeeBayProductDetails>false</IncludeeBayProductDetails>\n" ) );
 check( '  nothing asked of site 77: the text kept, the requirement the item specifics\'', array( $looked, isset( $GLOBALS['W']['transients']['tcgiant_gtin_req_77_9355'] ) ), array( array(), false ) );
 
 shop( 'EBAY_GB', '9355', array( 'export_location' => 'Leeds', 'export_postal_code' => 'LS1 1AA' ) );
 fresh_ebay();
 $API->aspects                            = requires( array( 'EAN' ) );
-$API->lookup_answers['GeteBayDetails@3'] = details( 'Does not apply' );
+$API->lookup_answers['GeteBayDetails@3'] = details( 'Not what eBay documents' );
 list( $res, $sites, $looked, $calls ) = push( item( 311, array( '_ebay_export_identifier' => '5012345678900' ) ) );
 check( 'eBay UK, an EAN: listed with 3, the EAN', array( code_of( $res ), $sites, pld( $calls[0][1] ?? '' ) ), array( 'created', array( 'AddFixedPriceItem@3' ), "\t<EAN>5012345678900</EAN>\n\t<IncludeeBayProductDetails>false</IncludeeBayProductDetails>\n" ) );
 list( $res, , $looked, $calls ) = push( item( 312 ) );
-check( '  none: "Does not apply" for the EAN, eBay UK\'s words, asked of site 3', array( pld( $calls[0][1] ?? '' ), $looked ), array( "\t<EAN>Does not apply</EAN>\n\t<IncludeeBayProductDetails>false</IncludeeBayProductDetails>\n", array( 'GeteBayDetails@3' ) ) );
+check( '  none: "Does not apply" for the EAN, eBay UK\'s documented words, nothing asked', array( pld( $calls[0][1] ?? '' ), $looked ), array( "\t<EAN>Does not apply</EAN>\n\t<IncludeeBayProductDetails>false</IncludeeBayProductDetails>\n", array() ) );
 
 shop( 'EBAY_IT', '9355', array( 'export_location' => 'Roma', 'export_postal_code' => '00100' ) );
 fresh_ebay();
 $API->aspects                              = requires( array( 'EAN' ) );
 $API->lookup_answers['GeteBayDetails@101'] = new WP_Error( 'api_error', 'GeteBayDetails has been decommissioned.' );
 list( $res, , $looked, $calls ) = push( item( 321 ) );
-check( 'eBay Italy with GeteBayDetails gone: eBay\'s documented "Non applicabile"', array( code_of( $res ), pld( $calls[0][1] ?? '' ), $looked ), array( 'created', "\t<EAN>Non applicabile</EAN>\n\t<IncludeeBayProductDetails>false</IncludeeBayProductDetails>\n", array( 'GeteBayDetails@101' ) ) );
-list( , , $looked ) = push( item( 322 ) );
-check( '  not asked again within the hour', $looked, array() );
-unset( $GLOBALS['W']['transients']['tcgiant_gtin_text_101'] );
-$API->lookup_answers['GeteBayDetails@101'] = details( 'Non applicabile' );
-list( , , $looked ) = push( item( 323 ) );
-check( '  asked again once the hour is up', $looked, array( 'GeteBayDetails@101' ) );
+check( 'eBay Italy, GeteBayDetails gone: eBay\'s documented "Non applicabile", nothing asked', array( code_of( $res ), pld( $calls[0][1] ?? '' ), $looked ), array( 'created', "\t<EAN>Non applicabile</EAN>\n\t<IncludeeBayProductDetails>false</IncludeeBayProductDetails>\n", array() ) );
+list( , , $looked, $calls ) = push( item( 322 ) );
+check( '  the next the same, nothing asked, nothing kept', array( pld( $calls[0][1] ?? '' ), $looked, isset( $GLOBALS['W']['transients']['tcgiant_gtin_text_101'] ) ), array( "\t<EAN>Non applicabile</EAN>\n\t<IncludeeBayProductDetails>false</IncludeeBayProductDetails>\n", array(), false ) );
 
 // ─────────────────────────────────────────────────────────────────────────────
 echo "\nA BOOK, A VARIATION LISTING, AND CATEGORIES THAT REQUIRE NONE OR DO NOT SAY\n" . str_repeat( '=', 124 ) . "\n";
@@ -393,7 +396,6 @@ check( '  a book with none: "Does not apply" for the ISBN alone', pld( $calls[0]
 shop( 'EBAY_US', '31387' );
 fresh_ebay();
 $API->aspects                            = requires( array( 'UPC' ) );
-$API->lookup_answers['GeteBayDetails@0'] = details( 'Does not apply' );
 $var = item( 500, array(), array( 'type' => 'variable', 'sku' => 'VAR-500' ), 'Id_Variable' );
 $var->variation_attributes = array( 'size' => array( 'Small', 'Large', 'Huge' ) );
 $var->children             = array( 5001, 5002, 5003 );
@@ -459,7 +461,7 @@ echo "\nTHE SETTING OFF: REFUSED BEFORE EBAY, UNLESS THE PRODUCT SAYS IT HAS NON
 shop( 'EBAY_US', '31387', array( 'export_identifier_unavailable' => '0' ) );
 fresh_ebay();
 $API->aspects                            = requires( array( 'UPC' ) );
-$API->lookup_answers['GeteBayDetails@0'] = details( 'Does not apply' );
+$API->lookup_answers['GeteBayDetails@0'] = details( 'Not what eBay documents' );
 list( $res, $sites, $looked ) = push( item( 701 ) );
 check( 'none, required, the setting off: refused before eBay, in 3.28.5\'s words, nothing asked', array( code_of( $res ), $sites, $looked ), array( 'missing_export_settings', array(), array() ) );
 check( '  saying what to do', message_of( $res ), 'Cannot push to eBay — missing required settings: Product Identifier — eBay requires UPC in category 31387, and this product has none: enter it in Product Identifier on the product\'s eBay tab, or tick "This product has no UPC, EAN or ISBN" there, or choose to send eBay\'s "Does not apply" in Settings, Push to eBay Settings' );
@@ -518,13 +520,13 @@ echo "\nEBAY'S OWN REFUSAL FOR A MISSING UPC, EAN OR ISBN: LEARNT, AND SENT ONCE
 // The item specifics say nothing of it: not known.
 shop( 'EBAY_US', '31392' );
 fresh_ebay();
-$API->lookup_answers['GeteBayDetails@0'] = details( 'Does not apply' );
+$API->lookup_answers['GeteBayDetails@0'] = details( 'Not what eBay documents' );
 $API->queue['AddFixedPriceItem']         = array( ebay_refusal( array( $CUSTOMER ) ) );
 list( $res, $sites, $looked, $calls ) = push( item( 1001 ) );
 check( 'the shop\'s own error, "' . $CUSTOMER . '": listed by a second Add', array( code_of( $res ), $sites ), array( 'created', array( 'AddFixedPriceItem@0', 'AddFixedPriceItem@0' ) ) );
 check( '  the first sent none, the second eBay\'s "Does not apply" for the UPC', array( pld( $calls[0][1] ?? '' ), pld( $calls[1][1] ?? '' ) ), array( null, $DNA_PLD ) );
 check( '  the second otherwise the first, byte for byte, with a UUID of its own', array( no_uuid( without_pld( $calls[1][1] ?? '' ) ) === no_uuid( $calls[0][1] ?? '' ), preg_match( '#<UUID>(\w+)</UUID>#', $calls[0][1] ?? '', $u1 ) && preg_match( '#<UUID>(\w+)</UUID>#', $calls[1][1] ?? '', $u2 ) && $u1[1] !== $u2[1] ), array( true, true ) );
-check( '  eBay asked only its text for none, after the refusal', $looked, array( 'GeteBayDetails@0' ) );
+check( '  nothing asked of eBay, its text for none included (3.51.0)', $looked, array() );
 check( '  learnt for the category on site 0, a week', $GLOBALS['W']['transients']['tcgiant_gtin_learnt_0_31392'] ?? null, array( 'UPC' ) );
 check( '  said: what eBay taught, and the second Add', array( logged( 'Product identifiers: eBay refused a listing in category 31392 on site 0 for a missing UPC; kept a week' ), logged( 'Push: eBay refused WC #1001 for a missing UPC (Error: The UPC field is missing. Please add UPC to the listing and try again.), so it was sent once more with eBay\'s own "Does not apply" for it.' ) ), array( 'info', 'info' ) );
 list( $res, $sites, $looked, $calls ) = push( item( 1002 ) );
@@ -534,10 +536,10 @@ check( 'the next product in the category: "Does not apply" the first time, one A
 // alone (fresh_ebay()).
 shop( 'EBAY_US', '33564' );
 fresh_ebay();
-$API->lookup_answers['GeteBayDetails@100'] = details( 'Does not apply' );
+$API->lookup_answers['GeteBayDetails@100'] = details( 'Not what eBay documents' );
 $API->queue['AddFixedPriceItem']           = array( ebay_refusal( array( $CUSTOMER ) ) );
 list( $res, $sites, $looked, $calls ) = push( item( 1011 ) );
-check( 'the shop\'s case, 33564 on eBay Motors, its item specifics silent on the UPC: refused, then listed with "Does not apply", learnt', array( code_of( $res ), $sites, pld( $calls[0][1] ?? '' ), pld( $calls[1][1] ?? '' ), $GLOBALS['W']['transients']['tcgiant_gtin_learnt_100_33564'] ?? null, $looked ), array( 'created', array( 'AddFixedPriceItem@100', 'AddFixedPriceItem@100' ), null, $DNA_PLD, array( 'UPC' ), array( 'GeteBayDetails@100' ) ) );
+check( 'the shop\'s case, 33564 on eBay Motors, its item specifics silent on the UPC: refused, then listed with "Does not apply", learnt', array( code_of( $res ), $sites, pld( $calls[0][1] ?? '' ), pld( $calls[1][1] ?? '' ), $GLOBALS['W']['transients']['tcgiant_gtin_learnt_100_33564'] ?? null, $looked ), array( 'created', array( 'AddFixedPriceItem@100', 'AddFixedPriceItem@100' ), null, $DNA_PLD, array( 'UPC' ), array() ) );
 
 // Only that refusal, only once.
 shop( 'EBAY_US', '31393' );
@@ -680,15 +682,15 @@ list( , , $looked ) = push( item( 1210 ) );
 check( 'a product with none where the item specifics say nothing: nothing asked, nothing kept for the category', array( $looked, isset( $GLOBALS['W']['transients']['tcgiant_gtin_req_0_31400'] ) ), array( array(), false ) );
 $API->queue['AddFixedPriceItem'] = array( ebay_refusal( array( $CUSTOMER ) ) );
 list( $res, $sites, $looked ) = push( item( 1212 ) );
-check( '  eBay\'s refusal teaches the category: its text asked, the Add sent once more', array( code_of( $res ), $sites, $looked ), array( 'created', array( 'AddFixedPriceItem@0', 'AddFixedPriceItem@0' ), array( 'GeteBayDetails@0' ) ) );
+check( '  eBay\'s refusal teaches the category: the Add sent once more, nothing asked (3.51.0)', array( code_of( $res ), $sites, $looked ), array( 'created', array( 'AddFixedPriceItem@0', 'AddFixedPriceItem@0' ), array() ) );
 list( $res, $sites, $looked, $calls ) = push( item( 1213 ) );
 check( '  learnt: "Does not apply" the first time, nothing asked', array( code_of( $res ), $sites, $looked, pld( $calls[0][1] ?? '' ) ), array( 'created', array( 'AddFixedPriceItem@0' ), array(), $DNA_PLD ) );
-check( '  GeteBayDetails\' failure is still kept an hour', ( function () {
+check( '  eBay\'s text with GeteBayDetails failing (3.51.0): the table\'s, nothing asked, nothing kept for any time', ( function () {
 	fresh_ebay();
+	$GLOBALS['API']->lookups                            = array();
 	$GLOBALS['API']->lookup_answers['GeteBayDetails@0'] = new WP_Error( 'api_error', 'GeteBayDetails has been decommissioned.' );
-	TCGiant_Sync_Identifiers::unavailable_text( '0' );
-	return $GLOBALS['W']['expiry']['tcgiant_gtin_text_0'] ?? null;
-} )(), 3600 );
+	return array( TCGiant_Sync_Identifiers::unavailable_text( '0' ), $GLOBALS['API']->lookups, $GLOBALS['W']['transients'], $GLOBALS['W']['expiry']['tcgiant_gtin_text_0'] ?? null );
+} )(), array( 'Does not apply', array(), array(), null ) );
 
 // L5: a 14-digit GTIN is none of eBay's identifier types.
 shop( 'EBAY_US', '31401' );
@@ -738,6 +740,19 @@ check( 'types by digits: 12 UPC, 13 EAN, 978/979 ISBN, 8 EAN, 10 ISBN, 9+X ISBN;
 check( '  a declared type wins; an unknown one does not', array( TCGiant_Sync_Identifiers::type_of( '4006381333931', 'UPC' ), TCGiant_Sync_Identifiers::type_of( '036000291452', 'GTIN' ), TCGiant_Sync_Identifiers::type_of( '', 'UPC' ) ), array( 'UPC', 'UPC', '' ) );
 check( 'stand-ins for none, any case, eBay\'s localised ones too', array_map( array( 'TCGiant_Sync_Identifiers', 'is_placeholder' ), array( 'Does not apply', 'N/A', ' none ', 'Nicht zutreffend', 'NON APPLICABILE', 'No aplicable', 'Non applicable', 'Niet van toepassing', 'Nie dotyczy', '-', '', '036000291452' ) ), array( true, true, true, true, true, true, true, true, true, true, true, false ) );
 check( 'the setting: on when never saved, off only at "0"', array( TCGiant_Sync_Identifiers::sends_unavailable( array() ), TCGiant_Sync_Identifiers::sends_unavailable( array( 'export_identifier_unavailable' => '1' ) ), TCGiant_Sync_Identifiers::sends_unavailable( array( 'export_identifier_unavailable' => '0' ) ) ), array( true, true, false ) );
+check( 'unavailable_text() (3.51.0): each site eBay documents a text for gives that text, with no call, nothing kept, and whatever stood in 3.30.3\'s transient', ( function () {
+	fresh_ebay();
+	$GLOBALS['API']->lookups = array();
+	$wrong                   = 0;
+	foreach ( TCGiant_Sync_Identifiers::UNAVAILABLE_TEXT as $site => $text ) {
+		set_transient( 'tcgiant_gtin_text_' . $site, array( 'text' => 'Kept by 3.30.3' ), 604800 );
+		$GLOBALS['API']->lookup_answers[ 'GeteBayDetails@' . $site ] = details( 'Not what eBay documents' );
+		$wrong += ( TCGiant_Sync_Identifiers::unavailable_text( (string) $site ) === $text && TCGiant_Sync_Identifiers::unavailable_text( (int) $site ) === $text ) ? 0 : 1;
+	}
+	return array( count( TCGiant_Sync_Identifiers::UNAVAILABLE_TEXT ), $wrong, $GLOBALS['API']->lookups );
+} )(), array( 20, 0, array() ) );
+check( '  a site eBay documents none for - eBay Hong Kong, an unknown site, none - gives \'\', so the push refuses before eBay, as it did when GeteBayDetails had no text either', array_map( array( 'TCGiant_Sync_Identifiers', 'unavailable_text' ), array( '201', '999', '', 'site' ) ), array( '', '', '', '' ) );
+check( '  a site ID read by its digits, as 3.30.3 read it', array_map( array( 'TCGiant_Sync_Identifiers', 'unavailable_text' ), array( ' 77 ', '#101', '1 00' ) ), array( 'Nicht zutreffend', 'Non applicabile', 'Does not apply' ) );
 check( 'eBay\'s documented text for every site the plugin lists on, and eBay Motors', array_map( function ( $id ) { return TCGiant_Sync_Identifiers::UNAVAILABLE_TEXT[ $id ] ?? null; }, array( '0', '2', '3', '15', '77', '71', '101', '186', '100' ) ), array( 'Does not apply', 'Does not apply', 'Does not apply', 'Does not apply', 'Nicht zutreffend', 'Non applicable', 'Non applicabile', 'No aplicable', 'Does not apply' ) );
 check( 'the requirement: the item specifics\' required aspects and what eBay\'s refusals taught, nothing else (3.31.1)', ( function () {
 	fresh_ebay();
@@ -838,7 +853,7 @@ echo "\nGETCATEGORYFEATURES IS ASKED NO MORE, AND WHAT 3.30.3 KEPT OF IT GOES (3
 
 // On 2026-11-04, on eBay's live API, it answered with no XML at all, every
 // time: "eBay Trading API Error: Invalid XML Response.".
-check( 'in every push, Verify, Update, relist and check above: GetCategoryFeatures never asked; GeteBayDetails still is', array( count( $API->asked ) > 100, in_array( 'GetCategoryFeatures', $API->asked, true ), in_array( 'GeteBayDetails', $API->asked, true ) ), array( true, false, true ) );
+check( 'in every push, Verify, Update, relist and check above: GetCategoryFeatures never asked, nor, since 3.51.0, GeteBayDetails', array( count( $API->asked ) > 80, in_array( 'GetCategoryFeatures', $API->asked, true ), in_array( 'GeteBayDetails', $API->asked, true ) ), array( true, false, false ) );
 $plugin_src = '';
 foreach ( array_merge( glob( dirname( __DIR__ ) . '/includes/*.php' ), glob( dirname( __DIR__ ) . '/admin/*.php' ), glob( dirname( __DIR__ ) . '/admin/views/*.php' ), array( dirname( __DIR__ ) . '/tcgiant-sync.php', dirname( __DIR__ ) . '/uninstall.php' ) ) as $tcg_file ) {
 	$plugin_src .= (string) file_get_contents( $tcg_file );
@@ -890,5 +905,29 @@ check( '  never again', count( $GLOBALS['wpdb']->queries ), 1 );
 $GLOBALS['wpdb'] = $tcg_was_db;
 $core_src = (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-tcgiant-sync.php' );
 check( '  run on init, on every request (a shop whose admin is never opened too); its record deleted with the plugin\'s data', array( substr_count( $core_src, "add_action( 'init', array( 'TCGiant_Sync_Identifiers', 'forget_category_features' ) );" ), false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/uninstall.php' ), "'tcgiant_sync_gtin_req_forgotten'," ) ), array( 1, true ) );
+
+// ─────────────────────────────────────────────────────────────────────────────
+echo "\nGETEBAYDETAILS IS ASKED NO MORE, AND WHAT 3.30.3 KEPT OF IT GOES (3.51.0)\n" . str_repeat( '=', 124 ) . "\n";
+
+// Deprecated by eBay, and its migration guide moves ProductIdentifierUnavailableText
+// to no method at all: "documented per marketplace language".
+check( 'no request in the plugin names it; get_identifier_unavailable_text() and the hour a failure was kept are gone', array( preg_match( '/[\'"]GeteBayDetails[\'"]/', $plugin_src ), method_exists( 'TCGiant_Sync_API', 'get_identifier_unavailable_text' ), defined( 'TCGiant_Sync_Identifiers::FAILED_SECONDS' ) ), array( 0, false, false ) );
+$GLOBALS['wpdb'] = new Forget_DB();
+delete_option( TCGiant_Sync_Identifiers::TEXT_FORGOTTEN_OPTION );
+TCGiant_Sync_Identifiers::forget_unavailable_texts();
+$first = $GLOBALS['wpdb']->queries;
+check( 'at the update: one DELETE of the options table, recorded as done, autoloaded as 3.31.1\'s record is (read on every init)', array( count( $first ), $first[0][0] ?? null, get_option( 'tcgiant_sync_gtin_text_forgotten' ), $GLOBALS['W']['autoload']['tcgiant_sync_gtin_text_forgotten'] ?? null ), array( 1, 'DELETE FROM wp_options WHERE option_name LIKE %s OR option_name LIKE %s', '3.51.0', 'yes' ) );
+$names = array( '_transient_tcgiant_gtin_text_0', '_transient_timeout_tcgiant_gtin_text_0', '_transient_tcgiant_gtin_text_77', '_transient_timeout_tcgiant_gtin_text_100', '_transient_tcgiant_gtin_req_0_31387', '_transient_tcgiant_gtin_learnt_0_31392', '_transient_timeout_tcgiant_gtin_learnt_0_31392', '_transient_tcgiant_gtin14_1220', '_transient_tcgiantxgtinxtextx0', 'tcgiant_gtin_text_0', '_site_transient_tcgiant_gtin_text_0', 'tcgiant_sync_gtin_text_forgotten' );
+$gone  = array();
+foreach ( $names as $name ) {
+	if ( sql_like( (string) ( $first[0][1][0] ?? '' ), $name ) || sql_like( (string) ( $first[0][1][1] ?? '' ), $name ) ) {
+		$gone[] = $name;
+	}
+}
+check( '  by its LIKE patterns, only 3.30.3\'s kept texts and their timeouts: never what refusals taught, a 14-digit GTIN\'s note, its own record, or a name its underscores would match', $gone, array( '_transient_tcgiant_gtin_text_0', '_transient_timeout_tcgiant_gtin_text_0', '_transient_tcgiant_gtin_text_77', '_transient_timeout_tcgiant_gtin_text_100' ) );
+TCGiant_Sync_Identifiers::forget_unavailable_texts();
+check( '  never again', count( $GLOBALS['wpdb']->queries ), 1 );
+$GLOBALS['wpdb'] = $tcg_was_db;
+check( '  run on init, as 3.31.1\'s is; its record deleted with the plugin\'s data', array( substr_count( $core_src, "add_action( 'init', array( 'TCGiant_Sync_Identifiers', 'forget_unavailable_texts' ) );" ), false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/uninstall.php' ), "'tcgiant_sync_gtin_text_forgotten'," ) ), array( 1, true ) );
 
 done();

@@ -97,6 +97,7 @@ add_action   dp_duplicate_page => on_third_party_duplicate
 add_action   dp_duplicate_post => on_third_party_duplicate
 add_action   init => decide_tax_default
 add_action   init => forget_category_features
+add_action   init => forget_unavailable_texts
 add_action   init => log_rebind
 add_action   init => mail_move
 add_action   init => maybe_upgrade_push_switch

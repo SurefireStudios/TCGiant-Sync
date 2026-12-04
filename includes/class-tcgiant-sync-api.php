@@ -1474,15 +1474,235 @@ class TCGiant_Sync_API {
 	}
 
 	/**
-	 * The seller's Out-of-Stock control preference, via GetUserPreferences
-	 * (3.28.6): the answer's OutOfStockControlPreference is "true" or
-	 * "false". A read, so a staging copy makes it too, and like every call it
-	 * is counted, held back at the day's ceiling and refused with no token.
+	 * The seller's Out-of-Stock control, as eBay's Account API gives it
+	 * (3.51.0): "true" when getOptedInPrograms lists OUT_OF_STOCK_CONTROL
+	 * among the seller's programs, "false" when it answers with a list of
+	 * programs without it - none at all included - and "" when its answer
+	 * holds no such list, cannot be read, or carries eBay's errors or
+	 * warnings beside a list without it. Until 3.51.0 this was the Trading
+	 * call GetUserPreferences (3.28.6), which eBay retires with the rest of
+	 * the Trading API on 2027-06-30.
 	 *
-	 * @return array|WP_Error
+	 * eBay's docs: "If a seller's account is opted in to the out-of-stock
+	 * control program, active fixed-price listings will be kept 'alive' (but
+	 * not surfaced in search results) even when the quantity for the listing
+	 * has been depleted to 0", and "An empty array is returned if the seller
+	 * is not opted in to any of the seller programs." So "false", the only
+	 * answer that lets a renewal take the light path, comes from nothing but
+	 * a readable answer whose programs is a list of programs, with none of
+	 * eBay's errors or warnings beside it.
+	 *
+	 * Sent by request(), as the policy reads are, with the shop's token (its
+	 * scope sell.account or sell.account.readonly, which they already need):
+	 * a GET, so a staging copy makes it too; not a Trading call, so not
+	 * counted against the day's calls and not held at their ceiling
+	 * (request() never asks request_with_retry() to count, and on its own
+	 * that counts only a request naming a Trading call).
+	 *
+	 * Refused for the token's scope - HTTP 403, or, with a 400 or a 401,
+	 * eBay's words saying the token lacks the scope or the permission - it
+	 * asks GetUserPreferences once instead, as 3.28.6 did, until the Trading
+	 * API is gone: that call is counted and held at the ceiling as every
+	 * Trading call is, and the log says so once a UTC day. Any other failure
+	 * - an HTTP error, a 404 or a 500 included, whatever its words, eBay out
+	 * of reach, no token - comes back as its WP_Error, its message naming
+	 * the call.
+	 *
+	 * $confirm_off: eBay said on when it was last asked, or before the asks
+	 * since that failed or said neither on nor off
+	 * (TCGiant_Sync_Importer::OOS_PREF_OPTION). Then an off from
+	 * getOptedInPrograms is not taken on its word while the Trading call it
+	 * replaces still answers: GetUserPreferences is asked too, the
+	 * same way (counted, held at the ceiling), and its answer is the one
+	 * given back - on, off, did not say, or its failure, so a failed
+	 * confirmation is never off. When it says on, the log says the two calls
+	 * disagree, once a UTC day: that is what the move off the Trading API
+	 * needs to know. Not asked for an off that came from GetUserPreferences
+	 * itself.
+	 *
+	 * @param bool $confirm_off Whether eBay said on when it was last asked, or before the asks since that failed or said neither on nor off.
+	 * @return string|WP_Error
 	 */
-	public function get_out_of_stock_preference() {
-		return $this->trading_api_request( 'GetUserPreferences', '<ShowOutOfStockControlPreference>true</ShowOutOfStockControlPreference>' );
+	public function get_out_of_stock_preference( $confirm_off = false ) {
+		$answer = $this->request( self::OPTED_IN_PROGRAMS_ENDPOINT, 'GET', array(), array(), false );
+		if ( ! is_wp_error( $answer ) ) {
+			$pref = self::opted_in_oos( $answer );
+			if ( 'false' !== $pref || ! $confirm_off ) {
+				return $pref;
+			}
+
+			$old = $this->asked_with_get_user_preferences();
+			if ( 'true' === $old ) {
+				self::say_once_a_day( self::OOS_DISAGREEMENT_NOTED_OPTION, 'eBay\'s Account API says your Out-of-Stock control is off (getOptedInPrograms does not list OUT_OF_STOCK_CONTROL), but GetUserPreferences, the Trading call it replaces, says it is on, as eBay said before: on is kept. Said once a day.' );
+			}
+			return $old;
+		}
+		if ( ! self::lacks_scope( $answer ) ) {
+			return self::named_error( 'getOptedInPrograms', $answer );
+		}
+
+		self::say_once_a_day( self::OOS_FALLBACK_NOTED_OPTION, sprintf(
+			'eBay\'s Account API would not say whether your Out-of-Stock control is on (getOptedInPrograms: %s), so it is asked with GetUserPreferences, the Trading call it replaces, instead. Said once a day.',
+			self::rest_words( $answer )
+		) );
+
+		return $this->asked_with_get_user_preferences();
+	}
+
+	/**
+	 * The seller's Out-of-Stock control as GetUserPreferences, the Trading
+	 * call getOptedInPrograms replaces, gives it (3.28.6): its
+	 * OutOfStockControlPreference lower-cased, "" when it leaves it out, or
+	 * its failure, named. A Trading call: counted, and held at the day's
+	 * ceiling.
+	 *
+	 * @return string|WP_Error
+	 */
+	private function asked_with_get_user_preferences() {
+		$old = $this->trading_api_request( 'GetUserPreferences', '<ShowOutOfStockControlPreference>true</ShowOutOfStockControlPreference>' );
+		if ( is_wp_error( $old ) ) {
+			return self::named_error( 'GetUserPreferences', $old );
+		}
+
+		return strtolower( self::scalar_value( $old['OutOfStockControlPreference'] ?? '' ) );
+	}
+
+	/**
+	 * eBay's Account API path for the seller programs an account is opted in
+	 * to (getOptedInPrograms, 3.51.0): no parameters and no body.
+	 */
+	const OPTED_IN_PROGRAMS_ENDPOINT = 'sell/account/v1/program/get_opted_in_programs';
+
+	/**
+	 * The UTC day the log last said getOptedInPrograms was refused and
+	 * GetUserPreferences asked instead (3.51.0). Never autoloaded.
+	 */
+	const OOS_FALLBACK_NOTED_OPTION = 'tcgiant_sync_oos_fallback_noted';
+
+	/**
+	 * The UTC day the log last said getOptedInPrograms' off and
+	 * GetUserPreferences' on disagree (3.51.0). Never autoloaded.
+	 */
+	const OOS_DISAGREEMENT_NOTED_OPTION = 'tcgiant_sync_oos_disagreement_noted';
+
+	/**
+	 * Out-of-Stock control as getOptedInPrograms' answer says it: "true" when
+	 * any program in its list is OUT_OF_STOCK_CONTROL; "false" when programs
+	 * is a list - eBay's array, not an object - of programs each naming its
+	 * type, none of them that, and the answer carries none of eBay's errors
+	 * or warnings; else "". On wins over a program that cannot be read, and
+	 * over eBay's errors or warnings: off never comes from an answer only
+	 * partly read, or one eBay says it only partly gave.
+	 *
+	 * @param mixed $answer The decoded answer: request()'s.
+	 * @return string
+	 */
+	public static function opted_in_oos( $answer ) {
+		if ( ! is_array( $answer ) || ! isset( $answer['programs'] ) || ! is_array( $answer['programs'] )
+			|| array_values( $answer['programs'] ) !== $answer['programs'] ) {
+			return '';
+		}
+
+		$readable = true;
+		foreach ( $answer['programs'] as $program ) {
+			$type = is_array( $program ) && isset( $program['programType'] ) && is_string( $program['programType'] ) ? strtoupper( trim( $program['programType'] ) ) : '';
+			if ( 'OUT_OF_STOCK_CONTROL' === $type ) {
+				return 'true';
+			}
+			if ( '' === $type ) {
+				$readable = false;
+			}
+		}
+		if ( ! empty( $answer['errors'] ) || ! empty( $answer['warnings'] ) ) {
+			return '';
+		}
+
+		return $readable ? 'false' : '';
+	}
+
+	/**
+	 * Whether eBay refused getOptedInPrograms for the token's scope: HTTP 403
+	 * (request()'s "eBay API Error 403"), or a 400 or a 401 - the other two
+	 * statuses eBay gives a token's grant - with an error in eBay's answer
+	 * whose words say so: "scope" or "scopes" as a word ("insufficient_scope"
+	 * included, "telescope" not), or eBay's "Insufficient permissions". No
+	 * other status, whatever its words: a 500 that mentions a scope is an
+	 * outage.
+	 *
+	 * @param WP_Error $error What request() gave back.
+	 * @return bool
+	 */
+	private static function lacks_scope( WP_Error $error ) {
+		if ( 'api_error' !== $error->get_error_code() ) {
+			return false;
+		}
+		$status = $error->get_error_message();
+		if ( 'eBay API Error 403' === $status ) {
+			return true;
+		}
+		if ( 'eBay API Error 400' !== $status && 'eBay API Error 401' !== $status ) {
+			return false;
+		}
+
+		$data = $error->get_error_data();
+		foreach ( is_array( $data ) && isset( $data['errors'] ) && is_array( $data['errors'] ) ? $data['errors'] : array() as $one ) {
+			$words = is_array( $one ) ? strtolower( self::scalar_value( $one['message'] ?? '' ) . ' ' . self::scalar_value( $one['longMessage'] ?? '' ) ) : '';
+			if ( preg_match( '/(?<![a-z])scopes?(?![a-z])/', $words ) || false !== strpos( $words, 'insufficient permission' ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * A failed Out-of-Stock read's error, its message naming the call, with
+	 * eBay's own words for a REST answer: "getOptedInPrograms: eBay API Error
+	 * 404 (Resource not found.)". Its code and data as they were.
+	 *
+	 * @param string   $call  The call.
+	 * @param WP_Error $error Its error.
+	 * @return WP_Error
+	 */
+	private static function named_error( $call, WP_Error $error ) {
+		return new WP_Error( $error->get_error_code(), $call . ': ' . self::rest_words( $error ), $error->get_error_data() );
+	}
+
+	/**
+	 * An error's message, with eBay's words for its first REST error when it
+	 * has any: that error's longMessage when it says something, else its
+	 * message - an empty longMessage hides nothing.
+	 *
+	 * @param WP_Error $error An error.
+	 * @return string
+	 */
+	private static function rest_words( WP_Error $error ) {
+		$data  = $error->get_error_data();
+		$first = is_array( $data ) && isset( $data['errors'][0] ) && is_array( $data['errors'][0] ) ? $data['errors'][0] : array();
+		$words = trim( self::scalar_value( $first['longMessage'] ?? '' ) );
+		if ( '' === $words ) {
+			$words = trim( self::scalar_value( $first['message'] ?? '' ) );
+		}
+
+		return $error->get_error_message() . ( '' === $words ? '' : ' (' . $words . ')' );
+	}
+
+	/**
+	 * Say a line in the log, as info, once a UTC day: the day kept in
+	 * $option, never autoloaded (3.51.0).
+	 *
+	 * @param string $option The option that keeps the day it was last said.
+	 * @param string $line   The line.
+	 * @return void
+	 */
+	private static function say_once_a_day( $option, $line ) {
+		$day = gmdate( 'Y-m-d' );
+		if ( get_option( $option, '' ) === $day ) {
+			return;
+		}
+		update_option( $option, $day, false );
+
+		TCGiant_Sync_Logger::log( $line );
 	}
 
 	public function get_item( $item_id ) {
@@ -1492,27 +1712,6 @@ class TCGiant_Sync_API {
 <IncludeItemSpecifics>true</IncludeItemSpecifics>';
 
 		return $this->trading_api_request( 'GetItem', $xml );
-	}
-
-	/**
-	 * eBay's own text for "this product has no identifier" on an eBay site
-	 * (3.30.3): GeteBayDetails' ProductDetails.ProductIdentifierUnavailableText,
-	 * "the actual text that should be passed into the relevant product
-	 * identifier fields", which "will vary based on the listing site". ''
-	 * when eBay gives none. A read, cached by the caller.
-	 *
-	 * @param string $site_id X-EBAY-API-SITEID: the listing's site.
-	 * @return string|WP_Error
-	 */
-	public function get_identifier_unavailable_text( $site_id ) {
-		$answer = $this->with_site( (string) $site_id, function () {
-			return $this->trading_api_request( 'GeteBayDetails', '<DetailName>ProductDetails</DetailName>' );
-		} );
-		if ( is_wp_error( $answer ) ) {
-			return $answer;
-		}
-
-		return trim( self::scalar_value( $answer['ProductDetails']['ProductIdentifierUnavailableText'] ?? '' ) );
 	}
 
 	/**

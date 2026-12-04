@@ -539,12 +539,13 @@ require $ROOT . '/includes/class-tcgiant-sync-template-starters.php';
  * Trading call recorded and answered from $answers (by call name) or with a
  * new item number.
  *
- * The two metadata reads a push makes for its product identifiers (3.30.3),
- * GetCategoryFeatures and GeteBayDetails, are kept apart in $lookups, each
- * as array( "Call@site", body ), and answered from $lookup_answers by
- * "Call@site", then by call, else with no node and no text - a category
- * eBay says nothing of - so $calls stays the listing calls a push made
- * before 3.30.3; test-product-identifiers.php asserts the reads.
+ * The two metadata reads a push made for its product identifiers (3.30.3),
+ * GetCategoryFeatures and GeteBayDetails - asked by nothing since 3.31.1 and
+ * 3.51.0, and still caught here so one asked again shows - are kept apart in
+ * $lookups, each as array( "Call@site", body ), and answered from
+ * $lookup_answers by "Call@site", then by call, else with no node and no
+ * text - a category eBay says nothing of - so $calls stays the listing calls
+ * a push made before 3.30.3; test-product-identifiers.php asserts the reads.
  */
 class Template_World_API extends TCGiant_Sync_API {
 	public $aspects        = array();

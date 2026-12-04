@@ -515,6 +515,20 @@ class TCGiant_Sync_Importer {
 	 * once in OOS_PREF_SECONDS, and only when a renewal needs it. Never
 	 * autoloaded.
 	 *
+	 * A failure keeps pref "true" when what it replaces said "true" (3.51.0),
+	 * so the next off is still confirmed (out_of_stock_control_off()); its
+	 * ok is false, and every reader - out_of_stock_control_off() and
+	 * TCGiant_Sync_Inventory::oos_control_known_on() - requires ok before it
+	 * trusts pref, so it reads as the failure it is. Before 3.51.0 a failure
+	 * always kept "".
+	 *
+	 * One more key since 3.51.0, on (true): written only when an answer that
+	 * is neither on nor off - eBay did not say, or a confirmation that left
+	 * it out - replaces a record that said "true" or carried on; pref, ok
+	 * and at are as they always were. Only the guard that confirms an off
+	 * reads it, so the next off is still confirmed; no reader does. A fresh
+	 * on, a failure (which keeps pref "true") or a confirmed off writes none.
+	 *
 	 * GetSellerEvents leaves Quantity out at 0 and at 1 alike. With the
 	 * control off a listing of one at 0 has ended, so a renewal row without
 	 * Quantity is a listing of one with one left; with it on, or not known,
@@ -4721,13 +4735,36 @@ class TCGiant_Sync_Importer {
 	 * Whether eBay said, within OOS_PREF_SECONDS, that the seller's
 	 * Out-of-Stock control is off (3.28.6). See OOS_PREF_OPTION.
 	 *
-	 * Asked with one GetUserPreferences when what eBay last said is older
-	 * than that, dated in the future, or was never asked - at most once in
+	 * Asked with one getOptedInPrograms, eBay's Account API (3.51.0; until
+	 * then the Trading call GetUserPreferences, which it falls back to when
+	 * eBay refuses the token's scope - TCGiant_Sync_API::
+	 * get_out_of_stock_preference()), when what eBay last said is older than
+	 * that, dated in the future, or was never asked - at most once in
 	 * OOS_PREF_SECONDS (a request killed during the call asks again),
 	 * whatever the answer, a failure included. Not asked with no eBay
-	 * connection or at the day's call ceiling: then, as with the control on,
-	 * an answer that did not say, a failure or an answer gone stale, the
-	 * answer is no.
+	 * connection: then, as with the control on, an answer that did not say,
+	 * a failure or an answer gone stale, the answer is no.
+	 *
+	 * Asked at the day's call ceiling too, since 3.51.0: getOptedInPrograms
+	 * is not a Trading call, and is not counted against the day's calls, and
+	 * an answer of off saves the GetItem of every renewal it lets take the
+	 * light path - most worth having when the day's calls are short. The
+	 * fallback, a Trading call, is still held there by trading_api_request()
+	 * itself, and its refusal is then the failure kept for the day.
+	 *
+	 * On to off is confirmed (3.51.0): when what eBay last said - however
+	 * long ago - is on, an off from getOptedInPrograms is asked again of
+	 * GetUserPreferences, the Trading call it replaces, before anything is
+	 * kept, and what that says is kept: on, off, did not say, or its
+	 * failure - at the ceiling too - never off. One counted call, only when
+	 * an answer would turn a shop from on to off: a day at a time, while the
+	 * two disagree. An ask that fails after an on - getOptedInPrograms, the
+	 * confirmation, or its refusal at the ceiling - keeps that on in its
+	 * failure (ok false, pref "true"), so the next day's off is confirmed
+	 * too, rather than taken because the day between failed; an answer
+	 * after an on that is neither on nor off - did not say, or a
+	 * confirmation that left it out - keeps it too, in its own key, on,
+	 * which only this guard reads (OOS_PREF_OPTION).
 	 *
 	 * @return bool
 	 */
@@ -4740,21 +4777,35 @@ class TCGiant_Sync_Importer {
 			return ! empty( $known['ok'] ) && 'false' === (string) ( $known['pref'] ?? '' );
 		}
 
-		$api = TCGiant_Sync_API::instance();
-		if ( ! TCGiant_Sync_OAuth::instance()->is_authenticated() || $api->is_daily_budget_exhausted() ) {
+		if ( ! TCGiant_Sync_OAuth::instance()->is_authenticated() ) {
 			return false;
 		}
 
-		TCGiant_Sync_Runtime::stage( 'asking eBay whether Out-of-Stock control is on (GetUserPreferences)' );
-		$answer = $api->get_out_of_stock_preference();
-		$ok     = ! is_wp_error( $answer ) && is_array( $answer );
-		$pref   = $ok ? strtolower( TCGiant_Sync_API::scalar_value( $answer['OutOfStockControlPreference'] ?? '' ) ) : '';
+		// On when eBay was last asked, or before the asks since that failed
+		// (their failures keep it, ok false) or were neither on nor off (they
+		// keep it as 'on'): an off now is confirmed first.
+		$was_on = is_array( $known ) && ( 'true' === (string) ( $known['pref'] ?? '' ) || ! empty( $known['on'] ) );
 
-		update_option( self::OOS_PREF_OPTION, array(
+		TCGiant_Sync_Runtime::stage( 'asking eBay whether Out-of-Stock control is on (getOptedInPrograms)' );
+		$answer = TCGiant_Sync_API::instance()->get_out_of_stock_preference( $was_on );
+		$ok     = ! is_wp_error( $answer ) && is_string( $answer );
+		// A failure keeps an on it could not confirm away; ok false, so no
+		// reader takes it for on.
+		$pref = $ok ? $answer : ( $was_on ? 'true' : '' );
+
+		$kept = array(
 			'pref' => $pref,
 			'ok'   => $ok,
 			'at'   => time(),
-		), false );
+		);
+		// An answer after an on that is neither on nor off - eBay did not
+		// say, or the confirmation left it out - keeps the on, as 'on', for
+		// $was_on above alone: no reader reads it. A fresh on (in pref) or a
+		// confirmed off drops it.
+		if ( $was_on && 'true' !== $pref && 'false' !== $pref ) {
+			$kept['on'] = true;
+		}
+		update_option( self::OOS_PREF_OPTION, $kept, false );
 
 		if ( ! $ok ) {
 			TCGiant_Sync_Logger::log( sprintf(
@@ -4765,6 +4816,9 @@ class TCGiant_Sync_Importer {
 			TCGiant_Sync_Logger::log( 'true' === $pref
 				? 'eBay says your Out-of-Stock control is on, so renewals of listings of one are read in full: eBay\'s list of changes shows 0 and 1 alike.'
 				: 'eBay did not say whether your Out-of-Stock control is on, so renewals of listings of one are read in full.' );
+		} else {
+			// Said too since 3.51.0, so every answer can be read in the log.
+			TCGiant_Sync_Logger::log( 'eBay says your Out-of-Stock control is off, so renewals of listings of one with nothing else changed move their end date without a GetItem.' );
 		}
 
 		return $ok && 'false' === $pref;

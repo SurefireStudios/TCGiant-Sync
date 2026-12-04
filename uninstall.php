@@ -206,6 +206,8 @@ $tcgiant_options = array(
 	'tcgiant_sync_delta_held',         // Listings the delta stepped over, 3.27.0.
 	'tcgiant_sync_light_after',        // When the delta last stepped over changes, 3.28.6.
 	'tcgiant_sync_oos_control',        // eBay's Out-of-Stock control preference, and when it was asked, 3.28.6.
+	'tcgiant_sync_oos_fallback_noted', // The day the log said GetUserPreferences was asked in its place, 3.51.0.
+	'tcgiant_sync_oos_disagreement_noted', // The day the log said getOptedInPrograms and GetUserPreferences disagree, 3.51.0.
 	'tcgiant_sync_scan_progress',      // The full sync's place in its pages, 3.27.6.
 	'tcgiant_sync_scan_page',          // The listings of the page it is on, 3.27.6.
 	'tcgiant_sync_prune_pending',      // Listings the clean-up has still to ask eBay about, 3.27.6.
@@ -229,6 +231,7 @@ $tcgiant_options = array(
 	'tcgiant_sync_push_switch',        // What the 3.28.0 upgrade did about stock pushes, and its notice.
 	'tcgiant_sync_tax_default',        // "eBay Prices Include Tax" never saved: new install or not, and its notice, 3.31.1.
 	'tcgiant_sync_gtin_req_forgotten', // 3.30.3's GetCategoryFeatures answers deleted, 3.31.1.
+	'tcgiant_sync_gtin_text_forgotten', // 3.30.3's GeteBayDetails texts deleted, 3.51.0.
 	'tcgiant_sync_allowance_noted',    // The day the log said only eBay's sales reads go, 3.31.1.
 	'tcgiant_sync_disconnected_at',    // When the eBay connection was last taken away, 3.28.0.
 	'tcgiant_sync_last_crash_stock_push',      // A stock push PHP killed, 3.28.0.
