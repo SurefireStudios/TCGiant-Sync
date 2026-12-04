@@ -384,6 +384,8 @@ class TCGiant_Sync_Inventory {
  * from outside, with nothing run (taskkill /F, or kill -9).
  */
 class TCGiant_Sync_Mapper {
+	// The real mapper's (3.50.0): the full sync's page import passes it.
+	const READ_PAGE = 'page';
 	public static $last_skipped = false;
 	public static function instance() { return new self(); }
 	public function map_ebay_to_woo( $item ) {

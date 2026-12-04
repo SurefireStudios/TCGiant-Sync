@@ -93,7 +93,15 @@ $tcg_3350 = "\t\t\t\t\t// One made filterable from an item specific (3.35.0) by 
 	. "\t\t\t\t\t\$value = implode( ', ', null !== \$was ? \$was['options'] : \$attr->get_options() );";
 $tcg_3277 = "\t\t\t\t\t\$value = implode( ', ', \$attr->get_options() );";
 check( 'its one change since, 3.35.0\'s: a converted attribute read by its values', isset( $m[1] ) && 1 === substr_count( $m[1], $tcg_3350 ), true );
-check( 'its body is the copy above, line for line, but for that', isset( $m[1], $copy[1] ) && str_replace( $tcg_3350, $tcg_3277, $m[1] ) === $copy[1], true );
+// 3.50.0: eBay's own condition ("Show eBay's condition on products") left
+// out, by the product's record of what it wrote; every other attribute as
+// before (test-condition-attrs.php shows the push the same bytes).
+$tcg_3500 = array(
+	"\t\t\t\t\$lines     = array();\n\t\t\t\t\$condition = self::condition_attribute_names( \$product );\n" => "\t\t\t\t\$lines = array();\n",
+	"\t\t\t\t\t// Not eBay's own condition (3.50.0).\n\t\t\t\t\tif ( \$condition && self::is_condition_attribute( \$product, \$attr, \$condition ) ) {\n\t\t\t\t\t\tcontinue;\n\t\t\t\t\t}\n" => '',
+);
+check( '  and 3.50.0\'s: eBay\'s own condition left out', isset( $m[1] ) ? array_map( function ( $line ) use ( $m ) { return substr_count( $m[1], $line ); }, array_keys( $tcg_3500 ) ) : null, array( 1, 1 ) );
+check( 'its body is the copy above, line for line, but for those', isset( $m[1], $copy[1] ) && str_replace( array_keys( $tcg_3500 ), array_values( $tcg_3500 ), str_replace( $tcg_3350, $tcg_3277, $m[1] ) ) === $copy[1], true );
 
 // ─────────────────────────────────────────────────────────────────────────────
 echo "\nNO TEMPLATE: BYTE FOR BYTE WHAT 3.27.7 SENT\n" . str_repeat( '=', 124 ) . "\n";

@@ -2810,7 +2810,8 @@ class TCGiant_Sync_Importer {
 					TCGiant_Sync_Runtime::stage( 'asking eBay for the listing (GetItem)' );
 					$full_response = $api->get_item( $item_id );
 					if ( ! is_wp_error( $full_response ) && isset( $full_response['Item'] ) ) {
-						$ebay_item = $full_response['Item'];
+						$ebay_item  = $full_response['Item'];
+						$whole_item = true;
 						TCGiant_Sync_Category_Memory::note( $ebay_item );
 						if ( $sites_on && '' === $row_site ) {
 							TCGiant_Sync_Sites::remember_site( $item_id, TCGiant_Sync_Sites::site_of( $ebay_item ) );
@@ -2889,7 +2890,10 @@ class TCGiant_Sync_Importer {
 				// Map and save — same flow as process_item_import but without the GetItem call.
 				$title = $ebay_item['Title'] ?? 'Unknown';
 				TCGiant_Sync_Runtime::stage( 'reading eBay\'s answer into a product' );
-				$product_data = $mapper->map_ebay_to_woo( $ebay_item );
+				// GetItem's answer is a full read; the list of changes' own
+				// row is not, and changes no attribute of eBay's condition
+				// (3.50.0).
+				$product_data = $mapper->map_ebay_to_woo( $ebay_item, $whole_item );
 				TCGiant_Sync_Runtime::stage( 'saving the product' );
 				$product_id = $mapper->save_as_product( $product_data );
 
@@ -7437,7 +7441,10 @@ class TCGiant_Sync_Importer {
 			if ( $can_inline ) {
 				try {
 					$title = $item['Title'] ?? 'Unknown';
-					$product_data = $mapper->map_ebay_to_woo( $item );
+					// GetSellerList at ReturnAll: a full read, a page's - it
+					// adds or updates eBay's condition, never takes it off
+					// (3.50.0).
+					$product_data = $mapper->map_ebay_to_woo( $item, TCGiant_Sync_Mapper::READ_PAGE );
 					$product_id = $mapper->save_as_product( $product_data );
 
 					// A relist whose old listing eBay could not be asked
@@ -9513,7 +9520,8 @@ class TCGiant_Sync_Importer {
 			}
 
 			$mapper = TCGiant_Sync_Mapper::instance();
-			$product_data = $mapper->map_ebay_to_woo( $ebay_item );
+			// GetItem's answer: a full read (3.50.0).
+			$product_data = $mapper->map_ebay_to_woo( $ebay_item, true );
 
 			// The same save as the delta's, with the same guards on the object
 			// cache and on save loops while it runs.

@@ -5312,10 +5312,14 @@ class TCGiant_Sync_Exporter {
 	 * None for a card or coin condition (2750, 4000) whose descriptors no
 	 * answer has carried: what the grade is would not be known.
 	 *
+	 * Public for "Show eBay's condition on products" (3.50.0), which names a
+	 * card's or coin's condition from the same reading
+	 * (TCGiant_Sync_Mapper::write_condition_attributes()).
+	 *
 	 * @param array $snap TCGiant_Sync_Ebay_Live::snapshot().
 	 * @return array<string,string> Empty when the condition is not known.
 	 */
-	private static function live_condition( array $snap ) {
+	public static function live_condition( array $snap ) {
 		$condition_id = (string) ( $snap['condition_id'] ?? '' );
 		// By descriptor name, as "n27501": a name is a number, and PHP would
 		// make it an integer key.
@@ -6413,6 +6417,68 @@ class TCGiant_Sync_Exporter {
 	const MAX_SPECIFIC_VALUE = 65;
 
 	/**
+	 * What "Show eBay's condition on products" (3.50.0) wrote on a product:
+	 * 'wrote', the attributes it wrote and keeps up to date, by name
+	 * ("Condition", "Condition Notes"), and 'said', the names it left to the
+	 * listing's own item specific or the shop's own attribute, said once in
+	 * the product's sync log (TCGiant_Sync_Mapper::
+	 * write_condition_attributes()); and 'condition_id', while it keeps
+	 * "Condition", the ConditionID that was named from - a page without a
+	 * card's descriptors leaves a grade only of that one (fix round 3). Kept
+	 * when the setting is turned off.
+	 */
+	const CONDITION_ATTRS_META = '_tcgiant_condition_attrs';
+
+	/**
+	 * The attributes "Show eBay's condition on products" wrote on a product
+	 * (3.50.0), by name in lower case: none for almost every product.
+	 *
+	 * @param WC_Product $product Product.
+	 * @return array<string,bool> Lower-case name => true.
+	 */
+	public static function condition_attribute_names( $product ) {
+		$marker = is_object( $product ) && method_exists( $product, 'get_meta' ) ? $product->get_meta( self::CONDITION_ATTRS_META ) : null;
+		$names  = array();
+		foreach ( is_array( $marker ) && is_array( $marker['wrote'] ?? null ) ? array_keys( $marker['wrote'] ) : array() as $name ) {
+			$names[ strtolower( trim( (string) $name ) ) ] = true;
+		}
+		return $names;
+	}
+
+	/**
+	 * Whether an attribute is one "Show eBay's condition on products" wrote
+	 * (3.50.0): eBay's own condition, never sent back to it - not as an item
+	 * specific, nor in a description or a template, nor in the content hash,
+	 * so a push, a Verify, a relist and a render are as they would be
+	 * without it. By the product's record of what it wrote, never by the
+	 * setting: one written before the setting was turned off stays out. A
+	 * custom attribute by its name, in any case; a global one only as the
+	 * one this plugin made filterable of it (TCGiant_Sync_Filterable::
+	 * as_custom()); a variation's never.
+	 *
+	 * @param WC_Product              $product   Product.
+	 * @param mixed                   $attribute One of its attributes.
+	 * @param array<string,bool>|null $names     condition_attribute_names(), when already read.
+	 * @return bool
+	 */
+	public static function is_condition_attribute( $product, $attribute, $names = null ) {
+		$names = null === $names ? self::condition_attribute_names( $product ) : $names;
+		if ( ! $names || ! $attribute instanceof WC_Product_Attribute || $attribute->get_variation() ) {
+			return false;
+		}
+		if ( $attribute->is_taxonomy() ) {
+			$was = class_exists( 'TCGiant_Sync_Filterable' ) ? TCGiant_Sync_Filterable::as_custom( $product, $attribute ) : null;
+			if ( null === $was ) {
+				return false;
+			}
+			$name = $was['name'];
+		} else {
+			$name = $attribute->get_name();
+		}
+		return isset( $names[ strtolower( trim( (string) $name ) ) ] );
+	}
+
+	/**
 	 * How many of eBay's suggested values for one aspect to offer as choices.
 	 * Some categories publish hundreds; a dropdown that long is no help, and the
 	 * whole list would travel to the browser on every check.
@@ -6432,9 +6498,16 @@ class TCGiant_Sync_Exporter {
 	 */
 	private function collect_attribute_specifics( WC_Product $product ) {
 		$specifics = array();
+		$condition = self::condition_attribute_names( $product );
 
 		foreach ( $product->get_attributes() as $attribute ) {
 			if ( ! $attribute instanceof WC_Product_Attribute ) {
+				continue;
+			}
+
+			// eBay's own condition, shown on the product (3.50.0): never
+			// sent back as an item specific.
+			if ( $condition && self::is_condition_attribute( $product, $attribute, $condition ) ) {
 				continue;
 			}
 
@@ -8411,8 +8484,13 @@ class TCGiant_Sync_Exporter {
 			// Auto-generate a minimal description from product attributes.
 			$attrs = $product->get_attributes();
 			if ( ! empty( $attrs ) ) {
-				$lines = array();
+				$lines     = array();
+				$condition = self::condition_attribute_names( $product );
 				foreach ( $attrs as $attr ) {
+					// Not eBay's own condition (3.50.0).
+					if ( $condition && self::is_condition_attribute( $product, $attr, $condition ) ) {
+						continue;
+					}
 					$name  = wc_attribute_label( $attr->get_name() );
 					// One made filterable from an item specific (3.35.0) by its
 					// values, as the custom attribute it was; any other global
@@ -8797,15 +8875,22 @@ class TCGiant_Sync_Exporter {
 
 	/**
 	 * Every attribute of the product - variation axes too - with its values by
-	 * name, as build_specifics_map() reads them.
+	 * name, as build_specifics_map() reads them; not eBay's own condition
+	 * (3.50.0, is_condition_attribute()).
 	 *
 	 * @param WC_Product $product Product.
 	 * @return array[] slug, label, value.
 	 */
 	private function attribute_rows( WC_Product $product ) {
-		$rows = array();
+		$rows      = array();
+		$condition = self::condition_attribute_names( $product );
 		foreach ( $product->get_attributes() as $attribute ) {
 			if ( ! $attribute instanceof WC_Product_Attribute ) {
+				continue;
+			}
+			// Not eBay's own condition (3.50.0): a template, and the
+			// content hash, are as without it.
+			if ( $condition && self::is_condition_attribute( $product, $attribute, $condition ) ) {
 				continue;
 			}
 			if ( $attribute->is_taxonomy() ) {

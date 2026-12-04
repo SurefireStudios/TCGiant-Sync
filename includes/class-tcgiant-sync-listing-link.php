@@ -182,6 +182,7 @@ class TCGiant_Sync_Listing_Link {
 			'_tcgiant_region_hash',
 			'_tcgiant_tpl_item',
 			'_tcgiant_desc_sent_at',
+			// Not _tcgiant_condition_attrs: a copy keeps it on purpose, so eBay's condition stays out (3.50.0).
 		);
 	}
 

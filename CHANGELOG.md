@@ -11,6 +11,7 @@ This file exists so the repository has a changelog where people look for one. It
 
 | Version | Date | Headline |
 |---|---|---|
+| [3.50.0](https://github.com/SurefireStudios/TCGiant-Sync/releases/tag/v3.50.0) | 2026-12-04 | "Show eBay's condition on products" (off by default): eBay's condition and the seller's condition note on each imported product, kept up to date, never sent back to eBay |
 | [3.49.2](https://github.com/SurefireStudios/TCGiant-Sync/releases/tag/v3.49.2) | 2026-12-02 | "Host listing images on eBay?" works again: photos go to eBay through eBay's Media API, which replaced the upload call eBay switched off; each upload still counts as one of the day's eBay calls |
 | [3.49.1](https://github.com/SurefireStudios/TCGiant-Sync/releases/tag/v3.49.1) | 2026-11-30 | Order follow-through notes name the order, never the buyer; feedback is never left on an order whose buyer's data was removed; refunds are still recorded |
 | [3.49.0](https://github.com/SurefireStudios/TCGiant-Sync/releases/tag/v3.49.0) | 2026-11-30 | "Every 5 Minutes" Auto-Sync on paid plans, so eBay sales reach your website sooner; order import follows it; it slows to 15 by itself near the day's eBay call limit |

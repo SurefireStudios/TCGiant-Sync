@@ -4,7 +4,7 @@ Tags: ebay, woocommerce, sync, inventory, tcg
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 3.49.2
+Stable tag: 3.50.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -133,6 +133,10 @@ A product you listed at auction from WooCommerce goes back on sale on your websi
 
 Yes. Give a product (or each variation) its own eBay price on its eBay tab, or set a rule for all of them in Settings, Push to eBay Settings, eBay Price: a percentage, a fixed amount or both, rounded up to .99 or a whole number if you like. Your website keeps its own price. With "Overwrite Price" on, an import puts eBay's price changes into the eBay price field, or under the rule works the website price back from eBay's, so a marked-up eBay price never becomes your website price.
 
+= Can my products show eBay's condition? =
+
+Yes. Turn on "Show eBay's condition on products" in Settings, Import Settings. Each product imported from eBay gets a "Condition" attribute (eBay's condition, or for a trading card or coin its grade or card condition, such as "Graded - PSA 9") and, when the listing has one, "Condition Notes" (the seller's note), visible on the product page and kept up to date at each sync. They are never sent back to eBay: to send your own condition to eBay, give it a different name. Press Fetch Inventory to fill products imported before you turned it on; a card's grade or a note that eBay's listing pages leave out is filled in the next time that listing is read on its own (Sync Specific Items does it at once). Turned off, they stay as they are and stop updating.
+
 = What types of products are supported? =
 
 TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It includes full eBay ConditionDescriptor support for graded items (PSA, BGS, SGC, CGC, and 17 other graders) and ungraded items (Near Mint, Excellent, etc. for cards; Uncirculated, Fine to Very Fine, etc. for coins). It works with any eBay listing type.
@@ -148,6 +152,11 @@ TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It
 7. Category auto-suggestion pills from product title.
 
 == Changelog ==
+
+= 3.50.0 - 2026-12-04 =
+* NEW: "Show eBay's condition on products" (Settings, Import Settings; No unless you choose Yes). Each product imported from eBay gets two attributes, shown on its page: "Condition", eBay's condition for the listing ("Used", "New with box"; for a trading card or coin the condition TCGiant Sync knows it by, such as "Near Mint or Better" or "Graded - PSA 9"), and "Condition Notes", the seller's note about it, when the listing has one. They are kept up to date at each sync that reads the whole listing, and a note taken off on eBay comes off the product the next time that listing is read on its own (as Sync Specific Items does); Fetch Inventory adds and updates them but never takes one off, and a card's grade or a note its pages leave out is filled in or updated the next time that listing is read on its own. Whatever "Overwrite Attributes" says, only these two are written; every other attribute follows its rules as before.
+* They are never sent back to eBay: a push, Update eBay Listing, Verify, a relist and a listing template send exactly what they did without them, and Re-send to eBay sees no change. A listing that has its own item specific called "Condition" or "Condition Notes" keeps it, as before, and an attribute you made yourself under these names is left alone (eBay's beside it is taken off) - unless it replaced one this setting wrote; to keep your own, give it a different name. The product's sync log says so once.
+* Products imported earlier get them at their next change on eBay, or all at once with Fetch Inventory. Turned off, they stay on your products as they are and stop updating. "Condition" can be chosen under Filterable item specifics, to use in your shop's filters.
 
 = 3.49.2 - 2026-12-02 =
 * FIX: "Host listing images on eBay?" works again. eBay retired the old way of putting a photo on eBay (the Trading call UploadSiteHostedPictures; its date: 30 September 2026; by late October it answered only with an error, 404), and every upload failed: a push sent the photos from your website instead, a listing whose other photos were on eBay went without its new photos, a new listing whose main photo needed uploading was not sent, and a relist with changed photos was refused, Auto-Relist trying again at every run. Photos now go through eBay's Media API, which replaced it, and the listing gets eBay's address for each photo as before.
@@ -1792,6 +1801,9 @@ TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It
 * Marketplace Account Deletion notification support.
 
 == Upgrade Notice ==
+
+= 3.50.0 =
+New, off unless you turn it on: "Show eBay's condition on products" adds eBay's condition and the seller's condition note to each imported product, kept up to date at each sync and never sent back to eBay. Nothing changes until you choose Yes.
 
 = 3.49.2 =
 "Host listing images on eBay?" works again: eBay retired the old way of putting photos on eBay, and TCGiant Sync now uses eBay's Media API. Push again any new listing not sent since October because its main photo could not be put on eBay, and use Update eBay Listing on any listing that kept its old photos for the same reason.

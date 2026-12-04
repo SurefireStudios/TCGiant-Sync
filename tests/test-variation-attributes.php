@@ -730,6 +730,33 @@ TCGiant_Sync_Listing_Link::unlink_product_from_ebay( 930, 'unlinked by admin' );
 check( '  and Unlink takes it off the variations of a variable product', array( meta( 930, '_ebay_item_id' ), recorded( 931 ), var_meta( 931 ) ), array( null, null, array( 'attribute_size' => 'S' ) ) );
 
 // ─────────────────────────────────────────────────────────────────────────────
+echo "\nEBAY'S CONDITION ON A VARIABLE PRODUCT (3.50.0, \"Show eBay's condition on products\")\n" . str_repeat( '=', 124 ) . "\n";
+
+fresh();
+shop( array( 'import_condition_attrs' => '1' ) );
+$c = global_attribute( 'pa_color', 'Color', array( 'Red', 'Blue' ) );
+shop_product( 960, '5960', array( array( 'pa_color', array( $c['Red'], $c['Blue'] ), true ) ) );
+shop_variation( 961, 960, '', 3, array( 'pa_color' => 'red' ) );
+shop_variation( 962, 960, '', 3, array( 'pa_color' => 'blue' ) );
+$listing = var_listing( '5960', array( array( array( 'Color' => 'Red' ), 2 ), array( array( 'Color' => 'Blue' ), 5 ) ) ) + array( 'ConditionID' => '3000', 'ConditionDisplayName' => 'Used', 'ConditionDescription' => 'Faded print.' );
+$full    = function ( array $item ) {
+	$mapper = new TCGiant_Sync_Mapper();
+	$data   = $mapper->map_ebay_to_woo( $item, true );
+	return $mapper->save_as_product( $data );
+};
+$full( $listing );
+check( 'a variable product of the shop\'s, Overwrite Attributes No, read in full: its Color as it was, eBay\'s condition and note after it', attrs_of( 960 ), array( 'pa_color' => 'pa_color: red|blue [v]', 'condition' => 'Condition: Used', 'condition-notes' => 'Condition Notes: Faded print.' ) );
+$rows = (array) meta( 960, '_product_attributes' );
+check( '  both visible, neither for variations', array( $rows['condition']['visible'], $rows['condition']['variation'], $rows['condition-notes']['visible'], $rows['condition-notes']['variation'] ), array( true, false, true, false ) );
+check( '  its variations as they were, recorded', array( children_of( 960 ), var_meta( 961 ), var_meta( 962 ), meta( 960, '_tcgiant_condition_attrs' ) ), array( array( 961 => 'publish', 962 => 'publish' ), array( 'attribute_pa_color' => 'red' ), array( 'attribute_pa_color' => 'blue' ), array( 'wrote' => array( 'Condition' => true, 'Condition Notes' => true ), 'condition_id' => '3000' ) ) );
+$saves = $ATTR_SAVES[960] ?? 0;
+$full( $listing );
+import( array( 'ConditionDisplayName' => 'New' ) + $listing );
+check( '  read again unchanged, then by a read that does not carry the fields: its attributes not saved again', array( $ATTR_SAVES[960] ?? 0, attrs_of( 960 )['condition'] ), array( $saves, 'Condition: Used' ) );
+$made = $full( var_listing( '5961', array( array( array( 'Size' => 'S' ), 1 ), array( array( 'Size' => 'M' ), 1 ) ) ) + array( 'ConditionID' => '1000', 'ConditionDisplayName' => 'New with tags' ) );
+check( 'a variable product imported new: its Size for variations, eBay\'s condition beside it, not', attrs_of( $made ), array( 'size' => 'Size: S|M [v]', 'condition' => 'Condition: New with tags' ) );
+
+// ─────────────────────────────────────────────────────────────────────────────
 echo "\nTHE 3.24 MERGE, AND THE SETTING\n" . str_repeat( '=', 124 ) . "\n";
 
 check( 'the merge is as it was: existing set first, a global attribute skipped, gated by Overwrite Attributes', array(

@@ -293,6 +293,8 @@ class TCGiant_Sync_Mapper {
 	const EVENT_RECORD_SCHEMA = 1;
 	public static function event_signature( $item ) { return ''; }
 	public static function settings_fingerprint() { return ''; }
+	// The real mapper's (3.50.0): the full sync's page import passes it.
+	const READ_PAGE = 'page';
 	public static $last_skipped  = false;
 	public static $last_deferred = null;
 	public $relist_parent_error  = null;

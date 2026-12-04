@@ -316,6 +316,7 @@ foreach ( $tcgiant_options as $tcgiant_option ) {
 // The feedback and refunds follow-through recorded on orders - each line's
 // _tcgiant_ebay_feedback, each order's _tcgiant_ebay_refunds and each
 // refund's _tcgiant_ebay_refund_key - are the shop's order data, and stay.
+// _tcgiant_condition_attrs stays on purpose: it keeps eBay's condition out of eBay (3.50.0).
 // The order IDs an eBay account deletion's removal has left for its resume
 // (3.48.0, tcgiant_sync_mad_left_<key>) use dynamic names too, and go.
 // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching

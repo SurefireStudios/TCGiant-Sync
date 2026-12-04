@@ -274,6 +274,34 @@ class TCGiant_Sync_Mapper {
 	);
 
 	/**
+	 * "Show eBay's condition on products" (3.50.0): eBay's condition and the
+	 * seller's note about it written to the product as its own attributes,
+	 * CONDITION_ATTRS, at each full read of its listing - see
+	 * write_condition_attributes(). Off unless the shop turns it on; not in
+	 * IMPORT_SETTING_KEYS, and in the fingerprint only when on, so a shop
+	 * that never turns it on keeps the fingerprint it had.
+	 */
+	const CONDITION_ATTRS_SETTING = 'import_condition_attrs';
+
+	/**
+	 * The two attributes: eBay's condition ("Used", "New with box", a card's
+	 * "Near Mint or Better", "Graded - PSA 9") and the seller's note about it.
+	 * Each written only where the listing has no item specific of the name
+	 * and the shop no attribute of its own, and never sent back to eBay
+	 * (TCGiant_Sync_Exporter::is_condition_attribute()).
+	 */
+	const CONDITION_ATTRS = array( 'Condition', 'Condition Notes' );
+
+	/**
+	 * map_ebay_to_woo()'s $full_read for a page of the full sync's
+	 * GetSellerList at ReturnAll (3.50.0): a full read that may add or
+	 * update eBay's condition and note but never take either off - a note
+	 * it lacks, or a card's or coin's grade without its descriptors, is
+	 * left as it is. GetItem's (true) is eBay's word on both.
+	 */
+	const READ_PAGE = 'page';
+
+	/**
 	 * The fields eBay's list of changes (GetSellerEvents) carries about a
 	 * listing, as one string: the same for a GetItem, GetSellerList or
 	 * GetSellerEvents answer about a listing that has not changed. '' for a
@@ -330,6 +358,13 @@ class TCGiant_Sync_Mapper {
 			$picked['ebay_price_rule'] = $price_rule;
 		}
 
+		// eBay's condition on products (3.50.0), the same way: only when on,
+		// so turning it on reads each listing in full once, at its next
+		// change, and a shop that never does keeps the fingerprint it had.
+		if ( self::condition_attrs_on( $settings ) ) {
+			$picked[ self::CONDITION_ATTRS_SETTING ] = '1';
+		}
+
 		$picked['woocommerce_weight_unit']    = get_option( 'woocommerce_weight_unit', 'lbs' );
 		$picked['woocommerce_dimension_unit'] = get_option( 'woocommerce_dimension_unit', 'in' );
 
@@ -352,8 +387,20 @@ class TCGiant_Sync_Mapper {
 	 * Map eBay data to WooCommerce Product Array.
 	 *
 	 * @param array $ebay_item Raw data from eBay Trading API (GetItem response).
+	 * @param bool|string $full_read Whether $ebay_item is a full read of the
+	 *                         listing, which carries eBay's condition and the
+	 *                         seller's note when there is one (3.50.0): true
+	 *                         for GetItem, self::READ_PAGE for a page of the
+	 *                         full sync's GetSellerList at ReturnAll. Then,
+	 *                         with "Show eBay's condition on products" on,
+	 *                         they are 'condition'; any other answer
+	 *                         (GetSellerEvents' brief row) changes neither
+	 *                         attribute. Told by the kind of read, never by
+	 *                         the fields: GetItem's answer for a listing with
+	 *                         no note has none, and the note is taken off; a
+	 *                         page's only adds or updates it.
 	 */
-	public function map_ebay_to_woo( $ebay_item ) {
+	public function map_ebay_to_woo( $ebay_item, $full_read = false ) {
 		$product_data = array();
 
 		$item_id = $ebay_item['ItemID'] ?? '';
@@ -703,6 +750,24 @@ class TCGiant_Sync_Mapper {
 		// push of an imported product keeps (3.28.8). Only what this answer
 		// carries: save_as_product() lays it over what was recorded.
 		$product_data['live'] = TCGiant_Sync_Ebay_Live::from_item( $ebay_item );
+
+		// eBay's condition for the product's own attributes (3.50.0), from a
+		// full read only, with the setting on: nothing in product_data
+		// otherwise, so a shop with it off maps exactly as before.
+		if ( $full_read && self::condition_attrs_on( TCGiant_Sync_OAuth::instance()->get_settings() ) ) {
+			$whole = true === $full_read;
+			$note  = self::condition_text( $ebay_item['ConditionDescription'] ?? '' );
+			$product_data['condition'] = array(
+				'id'          => trim( TCGiant_Sync_API::scalar_value( $ebay_item['ConditionID'] ?? '' ) ),
+				'display'     => self::condition_text( $ebay_item['ConditionDisplayName'] ?? '' ),
+				// GetItem's answer is eBay's word: no note there, none now
+				// (''). A page of GetSellerList without one leaves it (null).
+				'note'        => ( '' !== $note || $whole ) ? $note : null,
+				// Whether this read can name a card's or coin's condition:
+				// GetItem's always, a page's only with the descriptors.
+				'descriptors' => $whole || ! empty( $ebay_item['ConditionDescriptors']['ConditionDescriptor'] ),
+			);
+		}
 
 		// Map Variations.
 		$product_data['variations'] = array();
@@ -1428,6 +1493,376 @@ class TCGiant_Sync_Mapper {
 		} ) );
 
 		return implode( ' - ', $parts );
+	}
+
+	/**
+	 * Whether "Show eBay's condition on products" is on (3.50.0).
+	 *
+	 * @param mixed $settings The plugin's settings.
+	 * @return bool
+	 */
+	public static function condition_attrs_on( $settings ) {
+		return is_array( $settings ) && '1' === (string) ( $settings[ self::CONDITION_ATTRS_SETTING ] ?? '0' );
+	}
+
+	/**
+	 * One of eBay's condition fields as an attribute's value (3.50.0): plain
+	 * text as eBay sent it, its HTML entities decoded as WooCommerce reads a
+	 * custom attribute's value back, trimmed, with WooCommerce's value
+	 * separator "|" (WC_DELIMITER) made "/": WooCommerce splits a custom
+	 * attribute's value there, and a note is one value. '' when eBay sent
+	 * none.
+	 *
+	 * @param mixed $raw The field as the answer carries it.
+	 * @return string
+	 */
+	private static function condition_text( $raw ) {
+		$delimiter = defined( 'WC_DELIMITER' ) ? (string) constant( 'WC_DELIMITER' ) : '|';
+		$text      = html_entity_decode( TCGiant_Sync_API::scalar_value( $raw ), ENT_QUOTES, 'UTF-8' );
+		return trim( str_replace( array( $delimiter, '|' ), '/', $text ) );
+	}
+
+	/**
+	 * What "Condition" says after a full read (3.50.0). A trading card or a
+	 * coin by its condition as the plugin's catalogue names it, from the
+	 * descriptors as recorded (TCGiant_Sync_Exporter::live_condition()):
+	 * ungraded (4000), its condition - "Near Mint or Better"; graded (2750),
+	 * "Graded - " with its grader, by the short name the catalogue gives in
+	 * brackets where it gives one, and its grade - "Graded - PSA 9". Anything
+	 * else, or a descriptor the catalogue has no name for, by eBay's own
+	 * ConditionDisplayName. Null when the answer names no condition, or is a
+	 * page of GetSellerList (map_ebay_to_woo()'s self::READ_PAGE) naming a
+	 * card or coin without its descriptors for a product whose "Condition"
+	 * is not named afresh - eBay's own name would stand in for its grade: the
+	 * attribute is left as it is. Named afresh, such a page names it as
+	 * GetItem without them does: by the descriptors recorded at an earlier
+	 * read of the same condition, else by eBay's own name ("Graded",
+	 * "Ungraded"), refined at the listing's next read that carries them (fix
+	 * round 2).
+	 *
+	 * @param array $read   'condition' of map_ebay_to_woo().
+	 * @param array $live   eBay's values for the listing, this read's laid over
+	 *                      what was recorded (TCGiant_Sync_Ebay_Live::merge()).
+	 * @param bool  $afresh Whether a page names it afresh: the product has no
+	 *                      "Condition" yet, or has the one this wrote, named
+	 *                      from another ConditionID than the read's - a graded
+	 *                      card revised to ungraded since, say (fix round 3;
+	 *                      write_condition_attributes()).
+	 * @return string|null
+	 */
+	private static function condition_name( array $read, array $live, $afresh ) {
+		$id      = (string) ( $read['id'] ?? '' );
+		$display = (string) ( $read['display'] ?? '' );
+		$named   = '';
+		$catalog = in_array( $id, array( '2750', '4000' ), true );
+
+		if ( $catalog && false === ( $read['descriptors'] ?? true ) && ! $afresh ) {
+			return null;
+		}
+
+		if ( $catalog && (string) ( $live['condition_id'] ?? '' ) === $id ) {
+			$known = TCGiant_Sync_Exporter::live_condition( $live );
+			$coins = 'coins' === ( $known['item_type'] ?? '' );
+			$type  = (string) ( $known['condition_type'] ?? '' );
+			if ( '2750' === $id && 'graded' === $type ) {
+				$grader = '' !== (string) $known['grader_id'] ? array_search( (string) $known['grader_id'], $coins ? TCGiant_Sync_Catalog::GRADERS_COINS : TCGiant_Sync_Catalog::GRADERS_TCG, true ) : false;
+				$grade  = (string) $known['grade_value'];
+				// A card's grade only by its label, never eBay's ID for one
+				// the catalogue does not list; a coin's as the exporter
+				// reads it, which is '' unless both its parts are known.
+				$graded = $coins ? '' !== $grade : array_key_exists( $grade, TCGiant_Sync_Catalog::GRADE_IDS_TCG );
+				if ( false !== $grader && $graded ) {
+					$named = 'Graded - ' . self::grader_short( (string) $grader ) . ' ' . $grade;
+				}
+			} elseif ( '4000' === $id && 'ungraded' === $type ) {
+				$names = $coins ? TCGiant_Sync_Catalog::UNGRADED_COINS : TCGiant_Sync_Catalog::UNGRADED_TCG;
+				$named = (string) ( $names[ (string) $known['ungraded_condition'] ] ?? '' );
+			}
+		}
+
+		$name = '' !== $named ? $named : $display;
+		return '' !== $name ? $name : null;
+	}
+
+	/**
+	 * A grader as the catalogue names it, by the short name it gives in
+	 * brackets where it gives one (3.50.0): "Professional Sports
+	 * Authenticator (PSA)" is "PSA"; "PCGS" and "GRAAD" are as they are.
+	 *
+	 * @param string $name The catalogue's name.
+	 * @return string
+	 */
+	private static function grader_short( $name ) {
+		return preg_match( '/\(([^()]+)\)\s*$/', $name, $m ) ? trim( $m[1] ) : $name;
+	}
+
+	/**
+	 * One attribute's value, where it has exactly one: a custom attribute's,
+	 * or a global one this plugin made filterable by its term's name
+	 * (3.50.0). Null for any other.
+	 *
+	 * @param WC_Product           $product   The product.
+	 * @param WC_Product_Attribute $attribute One of its attributes.
+	 * @return string|null
+	 */
+	private static function condition_value_of( $product, $attribute ) {
+		$was = class_exists( 'TCGiant_Sync_Filterable' ) ? TCGiant_Sync_Filterable::as_custom( $product, $attribute ) : null;
+		if ( null !== $was ) {
+			$values = array_map( function ( $value ) {
+				return html_entity_decode( (string) $value, ENT_QUOTES, 'UTF-8' );
+			}, (array) $was['options'] );
+		} elseif ( $attribute->is_taxonomy() ) {
+			return null;
+		} else {
+			$values = array_map( 'strval', (array) $attribute->get_options() );
+		}
+		$values = array_values( $values );
+		return 1 === count( $values ) ? $values[0] : null;
+	}
+
+	/**
+	 * eBay's condition and the seller's note about it as the product's own
+	 * "Condition" and "Condition Notes" attributes (3.50.0, "Show eBay's
+	 * condition on products"), from a full read of its listing.
+	 *
+	 * Whatever Overwrite Attributes says: only these two are written, and
+	 * every other attribute stays as the import left it. Each, by its name:
+	 *
+	 * - The listing's own item specific of the name, or what its variations
+	 *   differ by, in any case: kept exactly as the import keeps it - written
+	 *   over this one when the import writes the item specifics, which is
+	 *   then no longer this one's - and eBay's value is not written; this
+	 *   one, when the import does not write them, is taken off. Said once in
+	 *   the product's sync log.
+	 * - An attribute of the name the shop made itself - one this did not
+	 *   write, custom or global, by its label - is never touched, and this
+	 *   one beside it is taken off. Said once. The record goes by name: one
+	 *   the shop put in place of this one under its name is taken as this
+	 *   one.
+	 * - Otherwise written, visible, not for variations, after the others,
+	 *   only when its value is not the one it has: one the shop has hidden
+	 *   or moved stays so. A note eBay no longer has (GetItem's answer) is
+	 *   taken off.
+	 * - A read with nothing to say of one - that names no condition, or a
+	 *   page of GetSellerList without the note, or naming a card or coin
+	 *   without its descriptors where the product has a "Condition" already -
+	 *   leaves it as it is, and says nothing. Unless it is one this wrote,
+	 *   named from another ConditionID than the read's (a graded card revised
+	 *   to ungraded since): such a page names that afresh (fix round 3).
+	 * - A name the shop has made filterable (3.35.0) is written as its
+	 *   global attribute, as its item specific would be
+	 *   (TCGiant_Sync_Filterable::for_import(), after_import()).
+	 *
+	 * Which of the two it wrote is recorded on the product
+	 * (TCGiant_Sync_Exporter::CONDITION_ATTRS_META), with the ConditionID
+	 * "Condition" was named from, and nothing that turns
+	 * attributes into eBay content reads those, setting on or off
+	 * (TCGiant_Sync_Exporter::is_condition_attribute()); one the product no
+	 * longer has any attribute of the name for is dropped from the record.
+	 * The attributes are read as stored (get_attributes( 'edit' )), not as a
+	 * filter may show them: what is set is saved, and an attribute left out
+	 * of it deleted. Written before the import's save, which holds back the
+	 * pushes a save could set off.
+	 *
+	 * @param WC_Product $product           The product, its other attributes decided.
+	 * @param array      $product_data      map_ebay_to_woo()'s, with 'condition'.
+	 * @param array      $live              eBay's values for the listing after this read.
+	 * @param bool       $specifics_written Whether the import wrote the item specifics (a new product, or Overwrite Attributes).
+	 * @param array      $dims              The listing's variation specifics: name => values.
+	 * @param string[]   $decisions         The sync log's lines, added to.
+	 */
+	private function write_condition_attributes( $product, array $product_data, array $live, $specifics_written, array $dims, array &$decisions ) {
+		$read   = (array) $product_data['condition'];
+		$marker = $product->get_meta( TCGiant_Sync_Exporter::CONDITION_ATTRS_META );
+		$marker = is_array( $marker ) ? $marker : array();
+		$wrote  = is_array( $marker['wrote'] ?? null ) ? $marker['wrote'] : array();
+		$said   = is_array( $marker['said'] ?? null ) ? $marker['said'] : array();
+
+		// The ConditionID "Condition" was named from, while this keeps it,
+		// and the read's (fix round 3). Not eBay's record of the listing:
+		// that moves with reads that write no attribute - the list of
+		// changes' row, a relist's GetItem.
+		$from    = is_scalar( $marker['condition_id'] ?? null ) ? (string) $marker['condition_id'] : '';
+		$read_id = (string) ( $read['id'] ?? '' );
+
+		// '' on GetItem's answer without one: the seller has no note now.
+		// Null on a page of GetSellerList without one: left.
+		$note = isset( $read['note'] ) ? (string) $read['note'] : null;
+
+		// The listing's own names, in any case: its item specifics, and what
+		// its variations differ by.
+		$own = array();
+		foreach ( array_merge( array_keys( (array) ( $product_data['attributes'] ?? array() ) ), array_keys( $dims ) ) as $name ) {
+			$own[ strtolower( trim( (string) $name ) ) ] = true;
+		}
+
+		// As stored, not as a filter may show them: what is handed back is
+		// saved, and an attribute left out of it deleted.
+		$attributes = array();
+		$position   = 0;
+		foreach ( (array) $product->get_attributes( 'edit' ) as $key => $attribute ) {
+			if ( $attribute instanceof WC_Product_Attribute ) {
+				$attributes[ $key ] = $attribute;
+				$position           = max( $position, (int) $attribute->get_position() + 1 );
+			}
+		}
+
+		$filterable = class_exists( 'TCGiant_Sync_Filterable' );
+		$made       = array();
+		$changed    = false;
+
+		foreach ( self::CONDITION_ATTRS as $name ) {
+			$lower = strtolower( $name );
+
+			// The product's attributes of this name: a custom one by its name
+			// or its key, a global one by its label - or, one this plugin
+			// made filterable, by the name it was made of. The shop's own
+			// unless this wrote it, and never a variation's.
+			$found = array();
+			$ours  = array();
+			$shops = false;
+			foreach ( $attributes as $key => $attribute ) {
+				$was   = $filterable ? TCGiant_Sync_Filterable::as_custom( $product, $attribute ) : null;
+				$label = null !== $was ? $was['name'] : ( $attribute->is_taxonomy() ? wc_attribute_label( $attribute->get_name(), $product ) : $attribute->get_name() );
+				if ( strtolower( trim( (string) $label ) ) !== $lower && sanitize_title( $name ) !== (string) $key ) {
+					continue;
+				}
+				$found[ $key ] = $attribute;
+				if ( empty( $wrote[ $name ] ) || $attribute->get_variation() || ( $attribute->is_taxonomy() && null === $was ) ) {
+					$shops = true;
+				} else {
+					$ours[ $key ] = true;
+				}
+			}
+
+			// None of the name on the product: one this wrote has been taken
+			// off, and one of the name added later is the shop's.
+			if ( ! $found ) {
+				unset( $wrote[ $name ] );
+			}
+
+			// "Condition" by what eBay says (condition_name()), named afresh
+			// where the product has none yet, or has the one this wrote of
+			// another ConditionID than the read's (fix round 3); the note as
+			// read.
+			$value = self::CONDITION_ATTRS[0] === $name ? self::condition_name( $read, $live, ! $found || ( '' !== $from && $from !== $read_id ) ) : $note;
+
+			// Nothing to say of it: left as it is, and nothing said.
+			if ( null === $value ) {
+				continue;
+			}
+
+			if ( isset( $own[ $lower ] ) || $shops ) {
+				$why = isset( $own[ $lower ] ) ? 'listing' : 'shop';
+				if ( ! empty( $wrote[ $name ] ) ) {
+					unset( $wrote[ $name ] );
+					// This one, by the record, beside the listing's or the
+					// shop's own: taken off, so nothing out of date stays -
+					// unless the import has just written the listing's own
+					// item specific in its place, which it does only where
+					// the shop has none of its own of the name (the merge
+					// keeps the shop's, as before 3.50.0: fix round 2).
+					if ( $ours && ! ( isset( $own[ $lower ] ) && $specifics_written && ! $shops ) ) {
+						foreach ( array_keys( $ours ) as $key ) {
+							unset( $attributes[ $key ] );
+						}
+						$changed       = true;
+						$said[ $name ] = $why;
+						$decisions[]   = 'listing' === $why
+							? sprintf( '%1$s from eBay removed: the listing has its own item specific "%1$s"', $name )
+							: sprintf( '%1$s from eBay removed: the product has its own attribute "%1$s"', $name );
+						continue;
+					}
+				}
+				if ( ( $said[ $name ] ?? '' ) !== $why ) {
+					$said[ $name ] = $why;
+					$decisions[]   = 'listing' === $why
+						? sprintf( '%1$s from eBay not written: the listing has its own item specific "%1$s", kept as before', $name )
+						: sprintf( '%1$s from eBay not written: the product has its own attribute "%1$s", left as it is', $name );
+				}
+				continue;
+			}
+			unset( $said[ $name ] );
+
+			if ( '' === $value ) {
+				if ( $found ) {
+					foreach ( array_keys( $found ) as $key ) {
+						unset( $attributes[ $key ] );
+					}
+					$changed     = true;
+					$decisions[] = sprintf( '%s removed: eBay has none for the listing now', $name );
+				}
+				unset( $wrote[ $name ] );
+				continue;
+			}
+
+			// "Condition" as this read names it, written or as it was.
+			if ( self::CONDITION_ATTRS[0] === $name ) {
+				$from = $read_id;
+			}
+
+			$had = $found ? reset( $found ) : null;
+			if ( 1 === count( $found ) && self::condition_value_of( $product, $had ) === $value ) {
+				continue;
+			}
+
+			$attribute = new WC_Product_Attribute();
+			$attribute->set_id( 0 );
+			$attribute->set_name( $name );
+			$attribute->set_options( array( $value ) );
+			$attribute->set_position( $had ? (int) $had->get_position() : $position++ );
+			$attribute->set_visible( $had ? (bool) $had->get_visible() : true );
+			$attribute->set_variation( false );
+			$key = sanitize_title( $name );
+
+			// Filterable (3.35.0): as its global attribute, where the shop
+			// has chosen the name and the value can be kept exactly.
+			if ( $filterable ) {
+				$as = TCGiant_Sync_Filterable::for_import( array( $key => $attribute ), $product );
+				foreach ( (array) $as['attributes'] as $as_key => $as_attribute ) {
+					$key       = (string) $as_key;
+					$attribute = $as_attribute;
+				}
+				$made += (array) $as['made'];
+			}
+
+			foreach ( array_keys( $found ) as $old ) {
+				unset( $attributes[ $old ] );
+			}
+			$attributes[ $key ] = $attribute;
+			$wrote[ $name ]     = true;
+			$changed            = true;
+			$decisions[]        = self::CONDITION_ATTRS[0] === $name ? sprintf( '%s from eBay: %s', $name, $value ) : sprintf( '%s from eBay %s', $name, $had ? 'updated' : 'added' );
+		}
+
+		if ( $changed ) {
+			$product->set_attributes( array_values( $attributes ) );
+			if ( $filterable ) {
+				$record = $product->get_meta( TCGiant_Sync_Filterable::META );
+				TCGiant_Sync_Filterable::after_import( $product, $attributes, array( 'made' => $made, 'record' => is_array( $record ) ? $record : array() ) );
+			}
+		}
+
+		// The record, in the attributes' own order, written only when it
+		// changes.
+		$now = array();
+		foreach ( array( 'wrote' => $wrote, 'said' => $said ) as $part => $map ) {
+			foreach ( self::CONDITION_ATTRS as $name ) {
+				if ( ! empty( $map[ $name ] ) ) {
+					$now[ $part ][ $name ] = 'wrote' === $part ? true : (string) $map[ $name ];
+				}
+			}
+		}
+		if ( ! empty( $wrote[ self::CONDITION_ATTRS[0] ] ) && '' !== $from ) {
+			$now['condition_id'] = $from;
+		}
+		if ( $now !== $marker ) {
+			if ( $now ) {
+				$product->update_meta_data( TCGiant_Sync_Exporter::CONDITION_ATTRS_META, $now );
+			} else {
+				$product->delete_meta_data( TCGiant_Sync_Exporter::CONDITION_ATTRS_META );
+			}
+		}
 	}
 
 	/**
@@ -2429,6 +2864,15 @@ class TCGiant_Sync_Mapper {
 		$live = TCGiant_Sync_Ebay_Live::merge( $product->get_meta( TCGiant_Sync_Ebay_Live::META ), (array) ( $product_data['live'] ?? array() ), (string) $item_id );
 		if ( count( $live ) > 1 && $live !== $product->get_meta( TCGiant_Sync_Ebay_Live::META ) ) {
 			$product->update_meta_data( TCGiant_Sync_Ebay_Live::META, $live );
+		}
+
+		// eBay's condition, and the seller's note, as the product's own
+		// "Condition" and "Condition Notes" (3.50.0): from a full read with
+		// the setting on, whatever Overwrite Attributes says, and only these
+		// two. Before the save below, so they go in it, with the pushes the
+		// save could set off held back as for the rest of the import.
+		if ( isset( $product_data['condition'] ) ) {
+			$this->write_condition_attributes( $product, $product_data, $live, $is_new || $overwrite_attributes, $parent_attr_values, $sync_decisions );
 		}
 
 		// A product the import makes is the listing's, from eBay: its pushes

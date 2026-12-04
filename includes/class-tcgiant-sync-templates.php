@@ -1330,6 +1330,24 @@ class TCGiant_Sync_Templates {
 				return array( true, (string) $value );
 			}
 			if ( 0 === strpos( $name, 'attr.' ) ) {
+				// eBay's own condition (3.50.0) is on the product, kept out:
+				// by the name it was written under, and, made filterable, by
+				// its global's, {{attr.pa_condition}} (fix round 2).
+				$parent = self::parent_of( $product );
+				$names  = TCGiant_Sync_Exporter::condition_attribute_names( $parent );
+				$slugs  = array();
+				foreach ( array_keys( $names ) as $kept ) {
+					$slugs[ sanitize_title( $kept ) ] = true;
+				}
+				foreach ( $names ? (array) $parent->get_attributes() : array() as $attribute ) {
+					if ( $attribute instanceof WC_Product_Attribute && $attribute->is_taxonomy() && TCGiant_Sync_Exporter::is_condition_attribute( $parent, $attribute, $names ) ) {
+						$slugs[ sanitize_title( $attribute->get_name() ) ] = true;
+					}
+				}
+				if ( isset( $slugs[ substr( $name, 5 ) ] ) ) {
+					/* translators: %1$s: an attribute slug */
+					return array( false, null, sprintf( __( 'This product\'s "%1$s" is eBay\'s own condition, shown on the product only and never sent to eBay, so {{attr.%1$s}} rendered empty.', 'tcgiant-sync' ), substr( $name, 5 ) ) );
+				}
 				/* translators: %s: an attribute slug */
 				return array( false, null, sprintf( __( 'This product has no attribute "%s", so {{attr.%s}} rendered empty.', 'tcgiant-sync' ), substr( $name, 5 ), substr( $name, 5 ) ) );
 			}

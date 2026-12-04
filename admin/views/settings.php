@@ -718,6 +718,15 @@ $is_custom_cat = $current_category !== '' && ! array_key_exists( $current_catego
 					</div>
 
 					<div class="tc-field" style="margin-top:24px;">
+						<label class="tc-label"><?php esc_html_e( 'Show eBay\'s condition on products', 'tcgiant-sync' ); ?></label>
+						<div class="tc-radio-group">
+							<label><input type="radio" name="tcgiant_sync_ebay_settings[import_condition_attrs]" value="1" <?php checked( $settings['import_condition_attrs'] ?? '0', '1' ); ?>> <?php esc_html_e( 'Yes', 'tcgiant-sync' ); ?></label>
+							<label><input type="radio" name="tcgiant_sync_ebay_settings[import_condition_attrs]" value="0" <?php checked( $settings['import_condition_attrs'] ?? '0', '0' ); ?>> <?php esc_html_e( 'No', 'tcgiant-sync' ); ?></label>
+						</div>
+						<p class="tc-hint"><?php esc_html_e( 'Adds "Condition" and "Condition Notes" from eBay to each product and keeps them up to date at each sync. They are never sent back to eBay: to send your own condition to eBay, give it a different name. Press Fetch Inventory to fill products imported earlier; a card\'s grade or a note that eBay\'s listing pages leave out is filled in the next time that listing is read on its own (Sync Specific Items does it at once). Turned off, they stay as they are and stop updating.', 'tcgiant-sync' ); ?></p>
+					</div>
+
+					<div class="tc-field" style="margin-top:24px;">
 						<label class="tc-label"><?php esc_html_e( 'Add eBay Shipping Cost to Product Price', 'tcgiant-sync' ); ?></label>
 						<div class="tc-radio-group">
 							<label><input type="radio" name="tcgiant_sync_ebay_settings[bake_shipping_into_price]" value="1" <?php checked( $settings['bake_shipping_into_price'] ?? '0', '1' ); ?>> Yes</label>

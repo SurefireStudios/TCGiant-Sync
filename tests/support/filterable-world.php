@@ -460,15 +460,18 @@ class WC_Product_Attribute {
 
 require __DIR__ . '/resend-world.php';
 
-// The mapper's other neighbours.
-class TCGiant_Sync_Inventory {
-	const SETTLE_KEYS         = array();
-	const AUCTION_LISTED_KEY  = '_ebay_auction_listed_item';
-	const AUCTION_FIGURE_KEYS = array();
-	public static function __callStatic( $name, $args ) { return null; }
-	public static function restocked_after_website_sale( $product_id ) { return 0; }
-	public static function listing_already_settled( $product_id, $item_id ) { return false; }
-	public static function ended_by_shop( $product_id, $item_id ) { return false; }
+// The mapper's other neighbours. A harness may bring its own Inventory, one
+// that records what an import asks of it (test-condition-attrs.php).
+if ( ! class_exists( 'TCGiant_Sync_Inventory', false ) ) {
+	class TCGiant_Sync_Inventory {
+		const SETTLE_KEYS         = array();
+		const AUCTION_LISTED_KEY  = '_ebay_auction_listed_item';
+		const AUCTION_FIGURE_KEYS = array();
+		public static function __callStatic( $name, $args ) { return null; }
+		public static function restocked_after_website_sale( $product_id ) { return 0; }
+		public static function listing_already_settled( $product_id, $item_id ) { return false; }
+		public static function ended_by_shop( $product_id, $item_id ) { return false; }
+	}
 }
 class TCGiant_Sync_Image_Localizer {
 	public static function set_external_images() {}
@@ -507,11 +510,20 @@ trait FW_Attributes {
 			parent::delete_meta_data( $key );
 		}
 	}
+	/**
+	 * As WooCommerce's: 'edit' as stored; 'view' through its filter
+	 * (woocommerce_product_get_attributes), which a test plays by setting
+	 * $GLOBALS['FW']['view_attributes'] - hiding one, adding another.
+	 */
 	public function get_attributes( $context = 'view' ) {
-		return null !== $this->pending ? $this->pending : fw_read_attributes( $this->id );
+		$stored = null !== $this->pending ? $this->pending : fw_read_attributes( $this->id );
+		if ( 'view' === $context && isset( $GLOBALS['FW']['view_attributes'] ) ) {
+			return call_user_func( $GLOBALS['FW']['view_attributes'], $stored, $this );
+		}
+		return $stored;
 	}
 	public function set_attributes( $raw ) {
-		$attributes = array_fill_keys( array_keys( $this->get_attributes() ), null );
+		$attributes = array_fill_keys( array_keys( $this->get_attributes( 'edit' ) ), null );
 		foreach ( (array) $raw as $attribute ) {
 			if ( $attribute instanceof WC_Product_Attribute ) {
 				$attributes[ sanitize_title( $attribute->get_name() ) ] = $attribute;
@@ -731,6 +743,7 @@ function fw_fresh() {
 	$GLOBALS['FW']['meta_cache'] = array();
 	$GLOBALS['FW']['cache_reads'] = false;
 	$GLOBALS['FW']['cleaned']    = array();
+	unset( $GLOBALS['FW']['view_attributes'] );
 	$GLOBALS['FW']['lookup']->changed = array();
 	foreach ( array_keys( $GLOBALS['FW']['taxonomies'] ) as $taxonomy ) {
 		if ( 0 === strpos( $taxonomy, 'pa_' ) || TCGiant_Sync_Filterable::BRAND_TAXONOMY === $taxonomy ) {
