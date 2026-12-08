@@ -208,6 +208,7 @@ $tcgiant_options = array(
 	'tcgiant_sync_oos_control',        // eBay's Out-of-Stock control preference, and when it was asked, 3.28.6.
 	'tcgiant_sync_oos_fallback_noted', // The day the log said GetUserPreferences was asked in its place, 3.51.0.
 	'tcgiant_sync_oos_disagreement_noted', // The day the log said getOptedInPrograms and GetUserPreferences disagree, 3.51.0.
+	'tcgiant_sync_tracking_fallback_noted', // The day the log said tracking went by CompleteSale in the Fulfillment API's place, 3.52.0.
 	'tcgiant_sync_scan_progress',      // The full sync's place in its pages, 3.27.6.
 	'tcgiant_sync_scan_page',          // The listings of the page it is on, 3.27.6.
 	'tcgiant_sync_prune_pending',      // Listings the clean-up has still to ask eBay about, 3.27.6.

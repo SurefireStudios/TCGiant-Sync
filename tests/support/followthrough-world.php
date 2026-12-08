@@ -29,6 +29,34 @@
  * each order cut to the paths selected - and CompleteSale from $COMPLETE, a
  * script of answers, 'ok' when it runs out.
  *
+ * 3.52.0: eBay's Fulfillment API too, which the tracking push now uses
+ * (answer_fulfillment()). Each REST request is recorded in $REST, URL and
+ * arguments, and counted in $HTTP; it is answered from $FULFIL, a script of
+ * HTTP answers ('timeout' for a transport failure), and when that runs out
+ * as eBay would from $EBAY: getOrder lists the order's lines, each of
+ * quantity 1, and its shipping fulfillments ($SHIPPED) as fulfillmentHrefs,
+ * each line FULFILLED when a package holds it ($SHIPPED_LINES; every line,
+ * when it says nothing for an order with packages - a label bought on eBay
+ * for the whole order), else NOT_STARTED. As eBay's Fulfillment API
+ * reference has it: createShippingFulfillment makes the first package, and
+ * is refused 409, errorId 34500, when the order has one; a
+ * createAdditionalShippingFulfillment of a line already shipped is refused
+ * 400, errorId 34600, and for an order in $NO_UPLOAD 403, errorId 32900;
+ * each package taken is a 201 with no body; an order eBay does not have is
+ * a 404, errorId 32100. Trading calls are answered as before.
+ *
+ * 3.52.0 fix round 2: getShippingFulfillments (GET .../shipping_fulfillment)
+ * lists the order's packages ($SHIPPED): each one's fulfillmentId (its URI's
+ * last segment, %-decoded) and, as eBay makes a package's ID its tracking
+ * number, that ID as its shipmentTrackingNumber - none for an ID in
+ * $UNTRACKED (marked shipped in Seller Hub without a number); an order with
+ * none answers total 0 and no list. (eBay's other fields, lineItems among
+ * them, are left out: the push reads none.) And CompleteSale with a tracking
+ * number does as eBay's reference says ("The old number and carrier are
+ * deleted and the new ones are added"): every package of the order with a
+ * number goes, one whose ID is the number sent (%-encoded) comes, those
+ * without a number stay, and every line is shipped.
+ *
  * @package TCGiant_Sync
  */
 
@@ -63,6 +91,12 @@ $REFUND_ARGS = array(); // wc_create_refund()'s arguments, each call.
 $RESTOCKED   = 0;
 $CREATED     = 0;       // wc_create_order() calls.
 $ON_HTTP     = null;    // Run on each request to eBay, as another request might.
+$REST        = array(); // REST requests (3.52.0): url, args, in order.
+$FULFIL      = array(); // Scripted answers to REST requests, in turn; none left, eBay played from $EBAY.
+$SHIPPED     = array(); // eBay order ID => its shipping fulfillments' URIs (fulfillmentHrefs).
+$SHIPPED_LINES = array(); // eBay order ID => the line item IDs its packages hold (unset with packages: every line).
+$NO_UPLOAD   = array(); // eBay order IDs eBay refuses tracking for: 403, errorId 32900.
+$UNTRACKED   = array(); // Shipping fulfillment IDs with no tracking number (marked shipped without one).
 
 class WP_Error {
 	private $code;
@@ -589,7 +623,95 @@ function tag( $body, $name ) {
 	return preg_match( '#<' . $name . '>([^<]*)</' . $name . '>#', (string) $body, $m ) ? $m[1] : null;
 }
 
+/** An HTTP answer; a body that is no string is sent as JSON. */
+function rest_answer( $code, $body = '', array $headers = array() ) {
+	return array( 'body' => is_string( $body ) ? $body : json_encode( $body ), 'response' => array( 'code' => $code ), 'headers' => $headers );
+}
+
+/** What eBay's Fulfillment API answers (3.52.0): $FULFIL's next answer, else eBay as $EBAY and $SHIPPED have it. */
+function answer_fulfillment( $url, $args ) {
+	if ( $GLOBALS['FULFIL'] ) {
+		$scripted = array_shift( $GLOBALS['FULFIL'] );
+		return 'timeout' === $scripted ? new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' ) : $scripted;
+	}
+
+	$base  = 'https://api.ebay.com/sell/fulfillment/v1/order/';
+	$parts = 0 === strpos( $url, $base ) ? explode( '/', substr( $url, strlen( $base ) ), 2 ) : array( '' );
+	$id    = rawurldecode( $parts[0] );
+	if ( ! isset( $GLOBALS['EBAY'][ $id ] ) ) {
+		return rest_answer( 404, array( 'errors' => array( array( 'errorId' => 32100, 'domain' => 'API_FULFILLMENT', 'category' => 'REQUEST', 'message' => 'Invalid order ID: ' . $id ) ) ) );
+	}
+
+	$href    = $base . $id . '/shipping_fulfillment/';
+	$ids     = array();
+	$shipped = array();
+	foreach ( $GLOBALS['EBAY'][ $id ]['lines'] as $l ) {
+		$ids[] = '1' . $l['tx'];
+	}
+	if ( ! empty( $GLOBALS['SHIPPED'][ $id ] ) ) {
+		$shipped = $GLOBALS['SHIPPED_LINES'][ $id ] ?? $ids;
+	}
+	if ( 'GET' === $args['method'] && 1 === count( $parts ) ) {
+		$lines = array();
+		foreach ( $GLOBALS['EBAY'][ $id ]['lines'] as $l ) {
+			$lines[] = array( 'lineItemId' => '1' . $l['tx'], 'legacyItemId' => $l['item'], 'quantity' => 1, 'lineItemFulfillmentStatus' => in_array( '1' . $l['tx'], $shipped, true ) ? 'FULFILLED' : 'NOT_STARTED' );
+		}
+		$done  = count( array_intersect( $ids, $shipped ) );
+		$order = array( 'orderId' => $id, 'orderFulfillmentStatus' => 0 === $done ? 'NOT_STARTED' : ( count( $ids ) === $done ? 'FULFILLED' : 'IN_PROGRESS' ), 'lineItems' => $lines );
+		if ( ! empty( $GLOBALS['SHIPPED'][ $id ] ) ) {
+			$order['fulfillmentHrefs'] = $GLOBALS['SHIPPED'][ $id ];
+		}
+		return rest_answer( 200, $order );
+	}
+	if ( 'GET' === $args['method'] && 'shipping_fulfillment' === ( $parts[1] ?? '' ) ) {
+		$list = array();
+		foreach ( $GLOBALS['SHIPPED'][ $id ] ?? array() as $one ) {
+			$fid  = rawurldecode( substr( (string) strrchr( (string) $one, '/' ), 1 ) );
+			$item = array( 'fulfillmentId' => $fid );
+			if ( ! in_array( $fid, $GLOBALS['UNTRACKED'], true ) ) {
+				$item['shipmentTrackingNumber'] = $fid;
+			}
+			$list[] = $item;
+		}
+		return rest_answer( 200, $list ? array( 'fulfillments' => $list, 'total' => count( $list ) ) : array( 'total' => 0 ) );
+	}
+	if ( 'POST' === $args['method'] && in_array( $parts[1] ?? '', array( 'shipping_fulfillment', 'shipping_fulfillment/create_additional' ), true ) ) {
+		$sent  = json_decode( (string) $args['body'], true );
+		$href .= $sent['trackingNumber'] ?? '';
+		$lines = array_column( (array) ( $sent['lineItems'] ?? array() ), 'lineItemId' );
+		if ( 'shipping_fulfillment' === $parts[1] ) {
+			if ( ! empty( $GLOBALS['SHIPPED'][ $id ] ) ) {
+				return rest_answer( 409, array( 'errors' => array( array( 'errorId' => 34500, 'domain' => 'API_FULFILLMENT', 'category' => 'REQUEST', 'message' => 'A shipping fulfillment already exists for this order.' ) ) ) );
+			}
+			$GLOBALS['SHIPPED'][ $id ]       = array( $href );
+			$GLOBALS['SHIPPED_LINES'][ $id ] = $lines;
+		} else {
+			if ( in_array( $id, $GLOBALS['NO_UPLOAD'], true ) ) {
+				return rest_answer( 403, array( 'errors' => array( array( 'errorId' => 32900, 'domain' => 'API_FULFILLMENT', 'category' => 'REQUEST', 'message' => 'Tracking upload is not allowed for this order' ) ) ) );
+			}
+			foreach ( $lines as $line ) {
+				if ( in_array( $line, $shipped, true ) ) {
+					return rest_answer( 400, array( 'errors' => array( array( 'errorId' => 34600, 'domain' => 'API_FULFILLMENT', 'category' => 'REQUEST', 'message' => 'Total shipped quantity for line item ' . $line . ' equals or exceeds the ordered quantity' ) ) ) );
+				}
+			}
+			$GLOBALS['SHIPPED'][ $id ][]     = $href;
+			$GLOBALS['SHIPPED_LINES'][ $id ] = array_merge( $shipped, $lines );
+		}
+		return rest_answer( 201, '', array( 'Location' => $href ) );
+	}
+	return rest_answer( 404, array( 'errors' => array( array( 'errorId' => 2002, 'domain' => 'API_FULFILLMENT', 'category' => 'REQUEST', 'message' => 'Resource not found' ) ) ) );
+}
+
 function wp_remote_request( $url, $args ) {
+	if ( 0 === strpos( $url, 'https://api.ebay.com/sell/' ) ) {
+		$GLOBALS['HTTP']++;
+		$GLOBALS['REST'][] = array( 'url' => $url, 'args' => $args );
+		if ( $GLOBALS['ON_HTTP'] ) {
+			call_user_func( $GLOBALS['ON_HTTP'], 'REST', $args['body'] ?? '' );
+		}
+		return answer_fulfillment( $url, $args );
+	}
+
 	$call = $args['headers']['X-EBAY-API-CALL-NAME'] ?? '';
 	$GLOBALS['HTTP']++;
 	$GLOBALS['CALLS'][ $call ] = (int) ( $GLOBALS['CALLS'][ $call ] ?? 0 ) + 1;
@@ -625,6 +747,20 @@ function wp_remote_request( $url, $args ) {
 		} elseif ( is_array( $answer ) ) {
 			$ack  = 'Failure';
 			$more = '<Errors><ShortMessage>' . $answer[1] . '</ShortMessage><LongMessage>' . $answer[1] . '</LongMessage><ErrorCode>' . $answer[0] . '</ErrorCode><SeverityCode>Error</SeverityCode></Errors>';
+		}
+		$ebay_id = htmlspecialchars_decode( (string) tag( $args['body'], 'OrderID' ), ENT_QUOTES );
+		$number  = htmlspecialchars_decode( (string) tag( $args['body'], 'ShipmentTrackingNumber' ), ENT_QUOTES );
+		if ( in_array( $ack, array( 'Success', 'Warning' ), true ) && '' !== $number && isset( $GLOBALS['EBAY'][ $ebay_id ] ) ) {
+			// eBay: "The old number and carrier are deleted and the new ones are added."
+			$kept = array();
+			foreach ( $GLOBALS['SHIPPED'][ $ebay_id ] ?? array() as $one ) {
+				if ( in_array( rawurldecode( substr( (string) strrchr( (string) $one, '/' ), 1 ) ), $GLOBALS['UNTRACKED'], true ) ) {
+					$kept[] = $one;
+				}
+			}
+			$kept[] = 'https://api.ebay.com/sell/fulfillment/v1/order/' . $ebay_id . '/shipping_fulfillment/' . rawurlencode( $number );
+			$GLOBALS['SHIPPED'][ $ebay_id ]       = $kept;
+			$GLOBALS['SHIPPED_LINES'][ $ebay_id ] = array_map( function ( $l ) { return '1' . $l['tx']; }, $GLOBALS['EBAY'][ $ebay_id ]['lines'] );
 		}
 	}
 	$body = '<?xml version="1.0" encoding="UTF-8"?><' . $call . 'Response xmlns="urn:ebay:apis:eBLBaseComponents"><Timestamp>' . gmdate( 'Y-m-d\TH:i:s.000\Z' ) . '</Timestamp><Ack>' . $ack . '</Ack>' . $more . '</' . $call . 'Response>';
@@ -681,6 +817,11 @@ function shop( array $settings = array() ) {
 	$GLOBALS['ITEM_WRITES'] = array();
 	$GLOBALS['ON_HTTP']     = null;
 	$GLOBALS['AS_THROWS']   = false;
+	$GLOBALS['FULFIL']      = array();
+	$GLOBALS['SHIPPED']     = array();
+	$GLOBALS['SHIPPED_LINES'] = array();
+	$GLOBALS['NO_UPLOAD']   = array();
+	$GLOBALS['UNTRACKED']   = array();
 	TCGiant_Sync_OAuth::$connected = true;
 	roomy();
 	reset_calls();
@@ -695,6 +836,7 @@ function reset_calls() {
 	$GLOBALS['CALLS']  = array();
 	$GLOBALS['BODIES'] = array();
 	$GLOBALS['HTTP']   = 0;
+	$GLOBALS['REST']   = array();
 	$slot = new ReflectionProperty( 'TCGiant_Sync_API', '_instance' );
 	if ( PHP_VERSION_ID < 80100 ) {
 		$slot->setAccessible( true );

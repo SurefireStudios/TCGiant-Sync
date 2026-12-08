@@ -43,7 +43,10 @@ class TCGiant_Sync_API {
 	 * sold on the website stayed for sale on eBay until the next day. Now
 	 * these go past it:
 	 *
-	 * - CompleteSale, which tells eBay a real buyer's order has shipped;
+	 * - CompleteSale, which tells eBay a real buyer's order has shipped
+	 *   (since 3.52.0 only when eBay's Fulfillment API will not take the
+	 *   tracking - ship_with_tracking(), whose requests are not Trading calls
+	 *   and so are neither counted nor held here);
 	 * - the reads and writes of a stock push that prevents an oversell - a
 	 *   website sale, a manual push, anything going to 0 - made inside
 	 *   with_stock_priority().
@@ -1621,7 +1624,9 @@ class TCGiant_Sync_API {
 	}
 
 	/**
-	 * Whether eBay refused getOptedInPrograms for the token's scope: HTTP 403
+	 * Whether eBay refused getOptedInPrograms for the token's scope (since
+	 * 3.52.0 the tracking push's getOrder and its POST too, post_json()'s
+	 * errors made as request()'s): HTTP 403
 	 * (request()'s "eBay API Error 403"), or a 400 or a 401 - the other two
 	 * statuses eBay gives a token's grant - with an error in eBay's answer
 	 * whose words say so: "scope" or "scopes" as a word ("insufficient_scope"
@@ -1689,13 +1694,15 @@ class TCGiant_Sync_API {
 
 	/**
 	 * Say a line in the log, as info, once a UTC day: the day kept in
-	 * $option, never autoloaded (3.51.0).
+	 * $option, never autoloaded (3.51.0). Public since 3.52.0: the tracking
+	 * push says its CompleteSale fallback with it
+	 * (TCGiant_Sync_Orders::TRACKING_FALLBACK_NOTED_OPTION).
 	 *
 	 * @param string $option The option that keeps the day it was last said.
 	 * @param string $line   The line.
 	 * @return void
 	 */
-	private static function say_once_a_day( $option, $line ) {
+	public static function say_once_a_day( $option, $line ) {
 		$day = gmdate( 'Y-m-d' );
 		if ( get_option( $option, '' ) === $day ) {
 			return;
@@ -2491,6 +2498,537 @@ class TCGiant_Sync_API {
 			'offset' => $offset,
 			'filter' => 'creationdate:[' . gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '-24 hours' ) ) . '..]'
 		) );
+	}
+
+	/**
+	 * eBay's Fulfillment API path for one order, its ID added (3.52.0):
+	 * getOrder is a GET of it, and the order's shipping fulfillments are made
+	 * under it. On request()'s host, api.ebay.com, which answers
+	 * get_orders()' reads of the same API today; eBay's newer pages print
+	 * apiz.ebay.com.
+	 */
+	const FULFILLMENT_ORDER_ENDPOINT = 'sell/fulfillment/v1/order/';
+
+	/**
+	 * eBay's errorIds for an order the Fulfillment API cannot find (3.52.0):
+	 * 32100 "Invalid order ID", 2002 "Resource not found".
+	 */
+	const FULFILLMENT_NOT_FOUND_IDS = array( '32100', '2002' );
+
+	/**
+	 * A line item's lineItemFulfillmentStatus values that say eBay holds a
+	 * package for it already (3.52.0): IN_PROGRESS (part of it shipped) and
+	 * FULFILLED. NOT_STARTED is the third.
+	 */
+	const FULFILLMENT_HELD_STATUSES = array( 'IN_PROGRESS', 'FULFILLED' );
+
+	/**
+	 * eBay's errorIds for a Global Shipping Program order the Fulfillment API
+	 * will not ship as one package (3.52.0): 34200, GSP line items with
+	 * others; 34300, several GSP line items. eBay's validation refuses them
+	 * before it takes anything, so CompleteSale may go in their place - with
+	 * a 400 or a 403 only (gsp_refusal()).
+	 */
+	const FULFILLMENT_GSP_IDS = array( '34200', '34300' );
+
+	/**
+	 * Tell eBay an order has shipped, with its tracking, by the Fulfillment
+	 * API (3.52.0), in place of the Trading call CompleteSale, which eBay
+	 * deprecated on 13 Nov 2026 and retires with the rest of the Trading API
+	 * on 2027-06-30. The scope is sell.fulfillment, which every shop's token
+	 * already has (the order reads use it), so no shop reconnects.
+	 *
+	 * One getOrder (GET FULFILLMENT_ORDER_ENDPOINT + the order's ID, through
+	 * request(), as get_orders() reads), then at most one POST, or one
+	 * getShippingFulfillments:
+	 *
+	 * - a shipping fulfillment of eBay's whose ID - the last segment of its
+	 *   URI in the order's fulfillmentHrefs - is this tracking number (eBay:
+	 *   with tracking, "the resulting fulfillment's ID ... is the tracking
+	 *   number"): 'already', and nothing is sent. Asked first, before the
+	 *   line items are read; holds_number();
+	 * - eBay holds no package - no fulfillmentHrefs, and no line item
+	 *   IN_PROGRESS or FULFILLED (a line with no status, or one eBay does not
+	 *   document, is taken as NOT_STARTED here): createShippingFulfillment
+	 *   with every line item eBay lists, each with its quantity, as
+	 *   CompleteSale with the order's ID marked the whole order shipped;
+	 *   'shipped';
+	 * - eBay holds a package (a label bought on eBay, "mark as shipped" in
+	 *   Seller Hub, a package sent before): createAdditionalShippingFulfillment
+	 *   with the line items whose status is exactly NOT_STARTED, each with
+	 *   its quantity, beside eBay's - never createShippingFulfillment, which
+	 *   eBay refuses (409, 34500) or takes as replacing them; 'added'. The
+	 *   lines left out that eBay shows neither FULFILLED nor NOT_STARTED
+	 *   (IN_PROGRESS, no status, one eBay does not document) are counted in
+	 *   $left_out, for the caller to say;
+	 * - eBay holds a package and no line item is NOT_STARTED (every line
+	 *   shipped or being shipped, or of a status eBay does not document):
+	 *   no POST - eBay refuses another package of lines it has shipped (400,
+	 *   34600) - and shipped_on_ebay() reads getShippingFulfillments: this
+	 *   number there is 'already'; another number there is the WP_Error
+	 *   'tracking_on_ebay', and nothing is sent, as CompleteSale would replace
+	 *   it; no number there (marked shipped without one) is the WP_Error
+	 *   'shipped_on_ebay', for the caller to send CompleteSale as 3.51.0 did;
+	 *   the read failing, or unreadable, sends nothing.
+	 *
+	 * No shippedDate: eBay uses now, as CompleteSale did. An answer whose
+	 * lineItems cannot be read sends nothing (fulfillment_lines()).
+	 *
+	 * No request here is a Trading call: none is counted against the day's
+	 * calls nor held at their ceiling (request_with_retry() counts only a
+	 * request naming a Trading call, and only trading_api_request() asks the
+	 * budget). A staging copy is refused the POST (post_json()), as request()
+	 * refuses any write; the tracking push itself asks before this.
+	 *
+	 * Failures come back as a WP_Error whose message names the call -
+	 * "getOrder: eBay API Error 500 (...)", with eBay's first error's words -
+	 * its code and data as they came; getOrder's adds that nothing was sent,
+	 * and that the order may be set to Processing and then to Completed
+	 * again later, or its tracking added in Seller Hub (no CompleteSale:
+	 * with nothing read, it could replace a number eBay holds). Some come
+	 * back with the code
+	 * 'use_complete_sale' instead, for the caller to send CompleteSale while
+	 * the Trading API answers, exactly as before 3.52.0: getOrder refused for
+	 * the token's scope (lacks_scope(), 3.51.0's rule) or unable to find the
+	 * order (HTTP 404, or errorId 32100 or 2002 - FULFILLMENT_NOT_FOUND_IDS);
+	 * the POST refused for the scope with no Fulfillment API errorId in
+	 * eBay's answer (fulfillment_refusal(): 32900, "Tracking upload is not
+	 * allowed for this order", is eBay refusing the order, not the token);
+	 * and the POST refused with a 400 or a 403 for a Global Shipping Program
+	 * order (gsp_refusal()).
+	 *
+	 * A POST that failed after it was sent again (resends() went up: eBay
+	 * may have taken an earlier attempt), or that eBay answers 409 34500 or
+	 * 400 34600 (a package there already), is followed by getOrder once
+	 * more: a package with this tracking number there now is 'shipped' or
+	 * 'added', as asked; else the failure stands. CompleteSale never follows
+	 * such a POST, and no other failure of the POST - a 400 or a 404 for any
+	 * other reason, a 409, a 5xx, eBay out of reach - is a reason for it:
+	 * eBay may have taken the package, and a second announcement must not
+	 * follow.
+	 *
+	 * @param string $order_id        eBay's order ID (_ebay_order_id).
+	 * @param string $tracking_number The tracking number, letters and digits only.
+	 * @param string $carrier_code    eBay's ShippingCarrierCodeType value.
+	 * @param int    $left_out        Set to the line items an 'added' package left out that eBay shows neither FULFILLED nor NOT_STARTED; else 0.
+	 * @return string|WP_Error 'already', 'shipped' or 'added'.
+	 */
+	public function ship_with_tracking( $order_id, $tracking_number, $carrier_code, &$left_out = 0 ) {
+		$left_out = 0;
+		$path  = self::FULFILLMENT_ORDER_ENDPOINT . rawurlencode( (string) $order_id );
+		$order = $this->request( $path, 'GET', array(), array(), false );
+		if ( is_wp_error( $order ) ) {
+			if ( self::lacks_scope( $order ) || self::order_not_found( $order ) ) {
+				return new WP_Error( 'use_complete_sale', 'getOrder: ' . self::rest_words( $order ), $order->get_error_data() );
+			}
+			return self::with_words( self::named_error( 'getOrder', $order ), 'Nothing was sent: to send it later, set the order to Processing and then to Completed again, or add the tracking number in Seller Hub.' );
+		}
+
+		if ( self::holds_number( $order, $tracking_number ) ) {
+			return 'already';
+		}
+
+		$lines = self::fulfillment_lines( $order );
+		if ( is_wp_error( $lines ) ) {
+			return $lines;
+		}
+
+		$hrefs    = isset( $order['fulfillmentHrefs'] ) ? array_filter( (array) $order['fulfillmentHrefs'] ) : array();
+		$statuses = self::line_statuses( $order );
+		$added    = ! empty( $hrefs ) || array_intersect( $statuses, self::FULFILLMENT_HELD_STATUSES );
+		$skipped  = 0;
+		if ( $added ) {
+			$unsent = array();
+			foreach ( $lines as $i => $line ) {
+				if ( 'NOT_STARTED' === $statuses[ $i ] ) {
+					$unsent[] = $line;
+				} elseif ( 'FULFILLED' !== $statuses[ $i ] ) {
+					++$skipped;
+				}
+			}
+			if ( ! $unsent ) {
+				return $this->shipped_on_ebay( $path, $tracking_number );
+			}
+			$lines = $unsent;
+		}
+
+		$call    = $added ? 'createAdditionalShippingFulfillment' : 'createShippingFulfillment';
+		$resends = $this->resends();
+		$sent    = $this->post_json( $path . '/shipping_fulfillment' . ( $added ? '/create_additional' : '' ), array(
+			'lineItems'           => $lines,
+			'shippingCarrierCode' => (string) $carrier_code,
+			'trackingNumber'      => (string) $tracking_number,
+		) );
+		if ( is_wp_error( $sent ) ) {
+			if ( $this->resends() > $resends || self::answer_says( $sent, 409, '34500' ) || self::answer_says( $sent, 400, '34600' ) ) {
+				$again = $this->request( $path, 'GET', array(), array(), false );
+				if ( ! is_wp_error( $again ) && self::holds_number( $again, $tracking_number ) ) {
+					$left_out = $skipped;
+					return $added ? 'added' : 'shipped';
+				}
+				return self::named_error( $call, $sent );
+			}
+			$ids = self::error_ids( $sent );
+			if ( self::gsp_refusal( $sent ) || ( self::lacks_scope( $sent ) && ! self::fulfillment_refusal( $ids ) ) ) {
+				return new WP_Error( 'use_complete_sale', $call . ': ' . self::rest_words( $sent ), $sent->get_error_data() );
+			}
+			return self::named_error( $call, $sent );
+		}
+
+		$left_out = $skipped;
+		return $added ? 'added' : 'shipped';
+	}
+
+	/**
+	 * What to do for an order eBay shows shipped with no line item left to
+	 * ship (3.52.0). Only CompleteSale could still send the number, and
+	 * eBay's reference for it says "The old number and carrier are deleted
+	 * and the new ones are added", so getShippingFulfillments (GET the
+	 * order's path + /shipping_fulfillment, through request(), as getOrder: a
+	 * read, not counted) is asked first which tracking numbers eBay holds:
+	 *
+	 * - this number (everything but letters and digits taken out, case
+	 *   ignored): 'already';
+	 * - another: the WP_Error 'tracking_on_ebay', eBay's numbers as its data
+	 *   ('numbers'), and nothing is sent - eBay's number is never replaced;
+	 * - none (eBay's shipping fulfillments carry no tracking number: marked
+	 *   shipped without one): the WP_Error 'shipped_on_ebay', for the caller
+	 *   to send CompleteSale as 3.51.0 did;
+	 * - the read failing, or its answer unreadable or, with no number in it,
+	 *   partial (fulfillment_numbers()): its error, naming
+	 *   getShippingFulfillments, and nothing is sent - with eBay's numbers
+	 *   unread, CompleteSale might replace one.
+	 *
+	 * @param string $path            The order's path: FULFILLMENT_ORDER_ENDPOINT and its ID, encoded.
+	 * @param string $tracking_number The tracking number, letters and digits only.
+	 * @return string|WP_Error 'already', or a WP_Error.
+	 */
+	private function shipped_on_ebay( $path, $tracking_number ) {
+		$answer  = $this->request( $path . '/shipping_fulfillment', 'GET', array(), array(), false );
+		$numbers = is_wp_error( $answer ) ? self::named_error( 'getShippingFulfillments', $answer ) : self::fulfillment_numbers( $answer );
+		if ( is_wp_error( $numbers ) ) {
+			return self::with_words( $numbers, 'Nothing was sent: eBay shows this order shipped, and with its tracking numbers unread, one sent now could replace eBay\'s. Add the tracking number in Seller Hub.' );
+		}
+
+		foreach ( $numbers as $number ) {
+			if ( 0 === strcasecmp( (string) preg_replace( '/[^A-Za-z0-9]/', '', $number ), (string) $tracking_number ) ) {
+				return 'already';
+			}
+		}
+		if ( $numbers ) {
+			return new WP_Error( 'tracking_on_ebay', 'getShippingFulfillments: eBay holds another tracking number for the order, which CompleteSale would replace.', array( 'numbers' => $numbers ) );
+		}
+
+		return new WP_Error( 'shipped_on_ebay', 'getOrder: eBay shows no line item of the order left to ship, and getShippingFulfillments no tracking number on it.' );
+	}
+
+	/**
+	 * The tracking numbers on an order's shipping fulfillments, from
+	 * getShippingFulfillments' answer (3.52.0): each fulfillment's
+	 * shipmentTrackingNumber that says something, trimmed, as eBay holds it,
+	 * each once, in eBay's order. A fulfillment with none - absent, null or
+	 * blank: marked shipped without a number - adds nothing. Nothing is
+	 * guessed: an answer that is no object, a fulfillments that is no list, a
+	 * fulfillment that is no object, or a shipmentTrackingNumber that is
+	 * neither a word nor null, is a WP_Error ('unreadable_fulfillments');
+	 * fulfillments absent or null is no fulfillment only beside eBay's total
+	 * of 0. With no number found, an answer that says it is partial or does
+	 * not hold together is the same WP_Error (3.52.0 fix round 3), since
+	 * CompleteSale could replace a number it left out: a next page (next), a
+	 * warning (warnings), an integer total above the fulfillments listed,
+	 * or a fulfillment without a fulfillmentId (eBay requires one) that is
+	 * a non-empty word, spaces aside. Whether eBay lists a package marked
+	 * shipped in Seller Hub without a number is not read against getOrder's
+	 * hrefs: that waits for a live read.
+	 *
+	 * @param mixed $answer getShippingFulfillments' decoded answer.
+	 * @return string[]|WP_Error
+	 */
+	public static function fulfillment_numbers( $answer ) {
+		$unread = new WP_Error( 'unreadable_fulfillments', 'getShippingFulfillments: eBay\'s answer could not be read.' );
+		if ( ! is_array( $answer ) ) {
+			return $unread;
+		}
+
+		$list = $answer['fulfillments'] ?? null;
+		if ( null === $list ) {
+			if ( ! isset( $answer['total'] ) || 0 !== $answer['total'] ) {
+				return $unread;
+			}
+			$list = array();
+		}
+		if ( ! is_array( $list ) || array_values( $list ) !== $list ) {
+			return $unread;
+		}
+
+		$numbers = array();
+		$unnamed = false;
+		foreach ( $list as $one ) {
+			$number = is_array( $one ) ? ( $one['shipmentTrackingNumber'] ?? null ) : false;
+			if ( null !== $number && ! is_string( $number ) ) {
+				return $unread;
+			}
+			$id = $one['fulfillmentId'] ?? null;
+			if ( ! is_string( $id ) || '' === trim( $id ) ) {
+				$unnamed = true;
+			}
+			$number = trim( (string) $number );
+			if ( '' !== $number && ! in_array( $number, $numbers, true ) ) {
+				$numbers[] = $number;
+			}
+		}
+
+		// No number, and an answer that may have left one out (fix round 3).
+		if ( ! $numbers && ( $unnamed || ! empty( $answer['next'] ) || ! empty( $answer['warnings'] )
+			|| ( isset( $answer['total'] ) && is_int( $answer['total'] ) && $answer['total'] > count( $list ) ) ) ) {
+			return $unread;
+		}
+
+		return $numbers;
+	}
+
+	/**
+	 * Whether eBay refused the POST for a Global Shipping Program order
+	 * (3.52.0): a 400 - the status eBay documents them with - or a 403,
+	 * carrying errorId 34200 or 34300 (FULFILLMENT_GSP_IDS). The same
+	 * errorId at another status (a 409; a 202 eBay may have acted on) is no
+	 * reason for CompleteSale.
+	 *
+	 * @param WP_Error $sent What post_json() gave back.
+	 * @return bool
+	 */
+	private static function gsp_refusal( WP_Error $sent ) {
+		foreach ( self::FULFILLMENT_GSP_IDS as $id ) {
+			if ( self::answer_says( $sent, 400, $id ) || self::answer_says( $sent, 403, $id ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * An error with words added to its message (3.52.0): what came of it,
+	 * after a full stop (fix round 3: the message's own last one kept, not
+	 * doubled). Its code and data as they were.
+	 *
+	 * @param WP_Error $error An error.
+	 * @param string   $words The words.
+	 * @return WP_Error
+	 */
+	private static function with_words( WP_Error $error, $words ) {
+		return new WP_Error( $error->get_error_code(), rtrim( $error->get_error_message(), '.' ) . '. ' . $words, $error->get_error_data() );
+	}
+
+	/**
+	 * Whether getOrder's answer lists a shipping fulfillment with this
+	 * tracking number (3.52.0): a fulfillmentHrefs URI whose last path
+	 * segment - query and fragment dropped, a trailing slash ignored, its
+	 * %-encoding read, and everything but letters and digits taken out, as
+	 * the number was - is the number, without regard to case. So a number
+	 * eBay keeps with spaces or hyphens, as CompleteSale sent it before
+	 * 3.52.0, is found too.
+	 *
+	 * @param mixed  $order           getOrder's decoded answer.
+	 * @param string $tracking_number The tracking number, letters and digits only.
+	 * @return bool
+	 */
+	private static function holds_number( $order, $tracking_number ) {
+		$hrefs = is_array( $order ) && isset( $order['fulfillmentHrefs'] ) ? (array) $order['fulfillmentHrefs'] : array();
+		foreach ( $hrefs as $href ) {
+			$uri  = is_string( $href ) ? (string) preg_replace( '/[?#].*$/s', '', $href ) : '';
+			$last = (string) preg_replace( '/[^A-Za-z0-9]/', '', rawurldecode( substr( (string) strrchr( '/' . rtrim( $uri, '/' ), '/' ), 1 ) ) );
+			if ( '' !== $last && 0 === strcasecmp( $last, (string) $tracking_number ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Each line item's lineItemFulfillmentStatus, in the order
+	 * fulfillment_lines() reads them (3.52.0); '' for one that has none or
+	 * that is no word. Read only once fulfillment_lines() has.
+	 *
+	 * @param array $order getOrder's decoded answer.
+	 * @return string[]
+	 */
+	private static function line_statuses( array $order ) {
+		$statuses = array();
+		foreach ( $order['lineItems'] as $item ) {
+			$status     = $item['lineItemFulfillmentStatus'] ?? '';
+			$statuses[] = is_string( $status ) ? $status : '';
+		}
+
+		return $statuses;
+	}
+
+	/**
+	 * The errorIds in eBay's REST answer to a failed request, as words
+	 * (3.52.0).
+	 *
+	 * @param WP_Error $error What request() or post_json() gave back.
+	 * @return string[]
+	 */
+	private static function error_ids( WP_Error $error ) {
+		$ids  = array();
+		$data = $error->get_error_data();
+		foreach ( is_array( $data ) && isset( $data['errors'] ) && is_array( $data['errors'] ) ? $data['errors'] : array() as $one ) {
+			if ( is_array( $one ) ) {
+				$ids[] = self::scalar_value( $one['errorId'] ?? '' );
+			}
+		}
+
+		return $ids;
+	}
+
+	/**
+	 * Whether eBay answered with this HTTP status and this errorId among its
+	 * errors (3.52.0).
+	 *
+	 * @param WP_Error $error  What post_json() gave back.
+	 * @param int      $status The HTTP status.
+	 * @param string   $id     The errorId.
+	 * @return bool
+	 */
+	private static function answer_says( WP_Error $error, $status, $id ) {
+		return 'api_error' === $error->get_error_code()
+			&& sprintf( 'eBay API Error %d', $status ) === $error->get_error_message()
+			&& in_array( $id, self::error_ids( $error ), true );
+	}
+
+	/**
+	 * Whether eBay's answer carries one of the Fulfillment API's own errorIds
+	 * (3.52.0): eBay documents them from 30500 to 34600 - 32900 "Tracking
+	 * upload is not allowed for this order" among them, which it gives with a
+	 * 403 too. Such an answer is eBay refusing the order or the package, not
+	 * the token's scope, whatever its status. The Global Shipping Program's
+	 * (FULFILLMENT_GSP_IDS) are not counted here: they have their own rule.
+	 *
+	 * @param string[] $ids error_ids().
+	 * @return bool
+	 */
+	private static function fulfillment_refusal( array $ids ) {
+		foreach ( $ids as $id ) {
+			if ( ctype_digit( $id ) && (int) $id >= 30500 && (int) $id <= 34600 && ! in_array( $id, self::FULFILLMENT_GSP_IDS, true ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * The package's lineItems from getOrder's answer (3.52.0): every line item
+	 * eBay lists, each as { lineItemId, quantity }, in eBay's order. Nothing
+	 * is guessed: an answer with no lineItems list, an empty one, or a line
+	 * without a lineItemId that is a non-empty string or a quantity that is a
+	 * whole number above 0, is a WP_Error ('unreadable_order'), and nothing
+	 * is sent.
+	 *
+	 * @param mixed $order getOrder's decoded answer.
+	 * @return array|WP_Error
+	 */
+	public static function fulfillment_lines( $order ) {
+		$items = is_array( $order ) && isset( $order['lineItems'] ) && is_array( $order['lineItems'] ) ? $order['lineItems'] : array();
+		if ( ! $items ) {
+			return new WP_Error( 'unreadable_order', 'getOrder: eBay\'s answer lists no line items, so nothing was sent.' );
+		}
+
+		$lines = array();
+		foreach ( $items as $item ) {
+			$id       = is_array( $item ) && isset( $item['lineItemId'] ) ? $item['lineItemId'] : null;
+			$quantity = is_array( $item ) && isset( $item['quantity'] ) ? $item['quantity'] : null;
+			if ( ! is_string( $id ) || '' === $id || ! is_int( $quantity ) || $quantity < 1 ) {
+				return new WP_Error( 'unreadable_order', 'getOrder: eBay\'s answer has a line item without a line item ID or a quantity, so nothing was sent.' );
+			}
+			$lines[] = array(
+				'lineItemId' => $id,
+				'quantity'   => $quantity,
+			);
+		}
+
+		return $lines;
+	}
+
+	/**
+	 * Whether getOrder's failure says eBay's REST API has no such order
+	 * (3.52.0): HTTP 404, or an error in eBay's answer with errorId 32100 or
+	 * 2002 (FULFILLMENT_NOT_FOUND_IDS), whatever its status.
+	 *
+	 * @param WP_Error $error What request() gave back.
+	 * @return bool
+	 */
+	private static function order_not_found( WP_Error $error ) {
+		if ( 'api_error' !== $error->get_error_code() ) {
+			return false;
+		}
+		if ( 'eBay API Error 404' === $error->get_error_message() ) {
+			return true;
+		}
+
+		$data = $error->get_error_data();
+		foreach ( is_array( $data ) && isset( $data['errors'] ) && is_array( $data['errors'] ) ? $data['errors'] : array() as $one ) {
+			if ( is_array( $one ) && in_array( self::scalar_value( $one['errorId'] ?? '' ), self::FULFILLMENT_NOT_FOUND_IDS, true ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * POST a JSON body to a REST path, as request() sends one, for an answer
+	 * request() cannot read (3.52.0): a shipping fulfillment's 201 Created,
+	 * which has no body. request() hands back only the decoded body - null
+	 * for that - so it cannot be told from other answers; this hands back the
+	 * status. 200, 201 and 204 are taken as done; any other status, an
+	 * unexpected 2xx included, is a WP_Error as request() makes one - code
+	 * api_error, "eBay API Error <status>", eBay's decoded answer as its data
+	 * - so lacks_scope() and rest_words() read it as they read request()'s.
+	 *
+	 * Sent as request() sends a write: refused on a staging copy before the
+	 * token is read, the shop's token as Bearer, JSON both ways, 30 seconds,
+	 * through request_with_retry() (not counted: no Trading call is named).
+	 * Unlike request(), it logs nothing itself: the caller logs the failure,
+	 * once, naming the call.
+	 *
+	 * @param string $endpoint Path under BASE_URL_PRODUCTION.
+	 * @param array  $body     The body, sent as JSON.
+	 * @return int|WP_Error The status, or the failure.
+	 */
+	private function post_json( $endpoint, array $body ) {
+		$blocked = $this->blocked_write( 'POST ' . $endpoint );
+		if ( $blocked ) {
+			return $blocked;
+		}
+
+		$token = TCGiant_Sync_OAuth::instance()->get_access_token();
+		if ( ! $token ) {
+			return new WP_Error( 'no_token', __( 'No valid eBay token.', 'tcgiant-sync' ) );
+		}
+
+		$response = $this->request_with_retry( self::BASE_URL_PRODUCTION . $endpoint, array(
+			'method'  => 'POST',
+			'headers' => array(
+				'Authorization' => 'Bearer ' . $token,
+				'Content-Type'  => 'application/json',
+				'Accept'        => 'application/json',
+			),
+			'timeout' => 30,
+			'body'    => json_encode( $body ),
+		) );
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+
+		$code = (int) wp_remote_retrieve_response_code( $response );
+		if ( in_array( $code, array( 200, 201, 204 ), true ) ) {
+			return $code;
+		}
+
+		return new WP_Error( 'api_error', sprintf( 'eBay API Error %d', $code ), json_decode( wp_remote_retrieve_body( $response ), true ) );
 	}
 
 	/**

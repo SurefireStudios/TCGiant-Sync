@@ -267,7 +267,7 @@ check( '   and said why', logged( 'kept 2 of its stock back here, still for sale
 buffer_shop( 2 );
 coin( 145, 10, '145000000145', 8, 1, 1 );
 $GLOBALS['META'][145][ TCGiant_Sync_Inventory::BUFFERED_META ] = array( 'item' => '145000000145', 'at' => time() );
-TCGiant_Sync_Inventory::follow_relist( 145, '145000000145', '245000000145', array( 'status' => 'Active', 'listing_type' => 'FixedPriceItem', 'start_time' => '2026-11-20T12:00:00.000Z', 'end_time' => '2026-12-20T12:00:00.000Z' ), 'Delta sync' );
+TCGiant_Sync_Inventory::follow_relist( 145, '145000000145', '245000000145', array( 'status' => 'Active', 'listing_type' => 'FixedPriceItem', 'start_time' => '2026-11-20T12:00:00.000Z', 'end_time' => '2099-12-20T12:00:00.000Z' ), 'Delta sync' );
 check( 'R5 followed to its relist: the mark on the relist, its record at 0', array( marked( 145 ), rec( 145 ) ), array( '245000000145', array( '245000000145', '', 0 ) ) );
 for ( $i = 0; $i < 3; $i++ ) {
 	import_listing( coin_item( 145, '245000000145', 7, 1 ) );
@@ -662,7 +662,7 @@ variation( 302, 300, 'POOL-M', null, array( 'size' => 'M' ) );
 seen( 301, '300000000300', 0, 'POOL-S' );
 seen( 302, '300000000300', 0, 'POOL-M' );
 $GLOBALS['META'][300][ TCGiant_Sync_Inventory::BUFFERED_META ] = array( 'item' => '300000000300', 'at' => time() );
-TCGiant_Sync_Inventory::follow_relist( 300, '300000000300', '400000000300', array( 'status' => 'Active', 'listing_type' => 'FixedPriceItem', 'start_time' => '2026-11-20T12:00:00.000Z', 'end_time' => '2026-12-20T12:00:00.000Z' ), 'Delta sync' );
+TCGiant_Sync_Inventory::follow_relist( 300, '300000000300', '400000000300', array( 'status' => 'Active', 'listing_type' => 'FixedPriceItem', 'start_time' => '2026-11-20T12:00:00.000Z', 'end_time' => '2099-12-20T12:00:00.000Z' ), 'Delta sync' );
 check( 'M2 (probe) followed to a relist: the parent\'s mark, each variation\'s record of the relist at 0', array( marked( 300 ), rec( 301 ), rec( 302 ) ), array( '400000000300', array( '400000000300', 'POOL-S', 0 ), array( '400000000300', 'POOL-M', 0 ) ) );
 $pool_relist = variation_listing( '400000000300', array( ev( 'POOL-S', 8, 1, array( 'size' => 'S' ) ), ev( 'POOL-M', 8, 0, array( 'size' => 'M' ) ) ) ) + array( 'Title' => 'Pool', 'SKU' => 'POOL' );
 ebay_has( '400000000300', $pool_relist );
@@ -682,7 +682,7 @@ $old_310 = listing( '310000000310', 8, 0, array( 'Title' => 'Coin 310', 'SKU' =>
 $old_310['SellingStatus']['ListingStatus'] = 'Completed';
 $old_310['ListingDetails'] = array( 'RelistedItemID' => '410000000310', 'StartTime' => '2026-10-20T12:00:00.000Z', 'EndTime' => '2026-11-19T12:00:00.000Z' );
 $new_310 = listing( '410000000310', 8, 1, array( 'Title' => 'Coin 310', 'SKU' => 'SKU-310', 'RelistParentID' => '310000000310' ) );
-$new_310['ListingDetails'] = array( 'StartTime' => '2026-11-19T12:00:00.000Z', 'EndTime' => '2026-12-19T12:00:00.000Z' );
+$new_310['ListingDetails'] = array( 'StartTime' => '2026-11-19T12:00:00.000Z', 'EndTime' => '2099-12-19T12:00:00.000Z' );
 ebay_has( '310000000310', $old_310 );
 ebay_has( '410000000310', $new_310 );
 $prune_calls = 0;

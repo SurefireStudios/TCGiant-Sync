@@ -647,7 +647,7 @@ function listing( $item_id, array $over = array() ) {
 		'ListingType'     => 'FixedPriceItem',
 		'ListingDuration' => 'GTC',
 		'SellingStatus'   => array( 'ListingStatus' => 'Active', 'QuantitySold' => '0', 'CurrentPrice' => '89.99' ),
-		'ListingDetails'  => array( 'StartTime' => gmdate( 'Y-m-d\TH:i:s.000\Z', time() - 1800 ), 'EndTime' => '2026-12-31T10:00:00.000Z' ),
+		'ListingDetails'  => array( 'StartTime' => gmdate( 'Y-m-d\TH:i:s.000\Z', time() - 1800 ), 'EndTime' => '2099-12-31T10:00:00.000Z' ),
 		'PictureDetails'  => array( 'PictureURL' => 'https://i.ebayimg.com/' . $item_id . '.jpg' ),
 	), $over );
 }

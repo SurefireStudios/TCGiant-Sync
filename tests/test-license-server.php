@@ -283,6 +283,14 @@ if ( $TEST_COPY ) {
 } else {
 	require $ROOT . '/includes/class-tcgiant-sync-license.php';
 }
+// Lemon Squeezy's sunset (LS_FALLBACK_UNTIL, 2027-04-01) pinned far ahead,
+// so the harness runs the same whatever the clock says; L13 tests the
+// sunset itself (fix round 3 of 3.52.0, review 3's finding 4).
+$tcg_until = new ReflectionProperty( 'TCGiant_Sync_License', 'ls_fallback_until' );
+if ( PHP_VERSION_ID < 80100 ) {
+	$tcg_until->setAccessible( true );
+}
+$tcg_until->setValue( null, gmmktime( 0, 0, 0, 1, 1, 2100 ) );
 
 const KEY  = '38b1460a-5104-4067-a91d-77b872934d51';
 const INST = '47596ad9-a811-4ebf-ac8a-03fc7b6d2a17';
@@ -490,8 +498,8 @@ $c = card();
 check( '  the card names the server\'s status for the key, "active", not its reason "ok"', array( false !== strpos( $c, 'Its status for the key: active.' ), false === strpos( $c, 'Its status for the key: ok' ) ), array( true, true ) );
 
 fresh();
-ask2( srv( array( 'plan' => 'monthly', 'paid_through' => '2027-01-31T00:00:00Z' ) ) );
-check( 'a monthly key: its plan and paid-through date', array( data()['variant'], data()['expires_at'], lic()->is_pro() ), array( 'monthly', '2027-01-31T00:00:00Z', true ) );
+ask2( srv( array( 'plan' => 'monthly', 'paid_through' => '2099-01-31T00:00:00Z' ) ) );
+check( 'a monthly key: its plan and paid-through date', array( data()['variant'], data()['expires_at'], lic()->is_pro() ), array( 'monthly', '2099-01-31T00:00:00Z', true ) );
 fresh( array( 'variant' => 'annual' ) );
 ask2( srv( array( 'plan' => null ) ) );
 check( 'no plan named: the stored one kept', data()['variant'], 'annual' );
@@ -917,12 +925,9 @@ ask2( srv() );
 check( '  the daily check does not', array_key_exists( 'recheck', srv_req() ), false );
 
 echo "\n   L13: the plugin's own Lemon Squeezy sunset, 2027-04-01\n";
+$tcg_until->setValue( null, null );
 check( 'open until 2027-03-31 23:59:59 UTC, closed from 2027-04-01 00:00:00 UTC', array( TCGiant_Sync_License::ls_fallback_open( gmmktime( 23, 59, 59, 3, 31, 2027 ) ), TCGiant_Sync_License::ls_fallback_open( gmmktime( 0, 0, 0, 4, 1, 2027 ) ) ), array( true, false ) );
-$until = new ReflectionProperty( 'TCGiant_Sync_License', 'ls_fallback_until' );
-if ( PHP_VERSION_ID < 80100 ) {
-	$until->setAccessible( true );
-}
-$until->setValue( null, time() - 1 );
+$tcg_until->setValue( null, time() - 1 );
 fresh();
 $got = ask2( unreachable(), reply( 200, array( 'valid' => false, 'license_key' => array( 'status' => 'expired' ) ) ) );
 check( 'past it: the server down and no token, Lemon Squeezy NOT asked; unclear, Pro holds', array( $got, count( $HTTP ), lic()->is_pro(), state() ), array( true, 0, true, 'unclear' ) );
@@ -931,7 +936,7 @@ $SERVER_REPLIES = array( unreachable() );
 $REPLIES        = array( reply( 200, array( 'activated' => true, 'instance' => array( 'id' => 'x' ) ) ) );
 $res            = lic()->activate_license( 'cccccccc-1111-4222-8333-444455556666' );
 check( '  and activation never goes to Lemon Squeezy: "could not reach the licence server"', array( is_wp_error( $res ) ? $res->get_error_code() : null, count( $HTTP ) ), array( 'api_error', 0 ) );
-$until->setValue( null, null );
+$tcg_until->setValue( null, gmmktime( 0, 0, 0, 1, 1, 2100 ) );
 
 echo "\n   L11: a lifetime key on the fallback changes only on \"disabled\"\n";
 fresh( array( 'variant' => 'lifetime', 'expires_at' => '' ) );

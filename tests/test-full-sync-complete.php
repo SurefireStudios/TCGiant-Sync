@@ -78,7 +78,7 @@ function row( $item_id, $bare = false, $status = 'Active' ) {
 		'ItemID' => (string) $item_id, 'Title' => 'Card ' . $item_id, 'Quantity' => '1',
 		'SellingStatus' => array( 'ListingStatus' => $status, 'QuantitySold' => '0' ),
 		'PictureDetails' => array( 'PictureURL' => 'https://i.ebayimg.com/x.jpg' ),
-		'ListingDetails' => array( 'EndTime' => '2026-12-13T09:00:00.000Z' ),
+		'ListingDetails' => array( 'EndTime' => '2099-12-13T09:00:00.000Z' ),
 	);
 	if ( ! $bare ) {
 		$row['ItemSpecifics'] = array( 'NameValueList' => array() );

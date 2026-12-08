@@ -1636,7 +1636,135 @@ class TCGiant_Sync_Orders {
 	}
 
 	/**
+	 * The UTC day the log last said a tracking push went by CompleteSale in
+	 * the Fulfillment API's place (3.52.0). Never autoloaded.
+	 */
+	const TRACKING_FALLBACK_NOTED_OPTION = 'tcgiant_sync_tracking_fallback_noted';
+
+	/**
+	 * eBay's carrier codes (ShippingCarrierCodeType, read 2026-12-04 from
+	 * eBay's Trading API reference, version 1489), which the Fulfillment
+	 * API's shippingCarrierCode takes (3.52.0). Every one but CustomCode,
+	 * "Reserved for internal or future use", which is never sent. Other:
+	 * "Use this code for any carrier not listed here".
+	 */
+	const EBAY_CARRIERS = array(
+		'A1CourierServices', 'ABF', 'AeroPost', 'ALLIEDEXPRESS', 'AMWST', 'AnPost', 'APC',
+		'ARAMEX', 'ARVATO', 'ASM', 'AustralianAirExpress', 'AustraliaPost', 'AVRT', 'Bartolini',
+		'BELGIANPOST', 'BKNS', 'BluePackage', 'BPost', 'BusinessPost', 'CanPar', 'CENF', 'CEVA',
+		'ChinaPost', 'Chronoexpres', 'Chronopost', 'CHUKOU1', 'ChunghwaPost', 'CitiPost',
+		'CityLink', 'ClickandQuick', 'CNWY', 'ColiposteDomestic', 'ColiposteInternational',
+		'Colissimo', 'CollectPlus', 'Correos', 'CPC', 'DAIPost', 'DayandRoss', 'DBSchenker',
+		'DeutschePost', 'DHL', 'DHLEKB', 'DHLEXPRESS', 'DHLG', 'DHLGlobalMail',
+		'DieSchweizerischePost', 'DPD', 'DPXThailand', 'Ducros', 'EGO', 'EMF', 'Exapaq', 'Fastway',
+		'FASTWAYCOURIERS', 'FedEx', 'FedExSmartPost', 'FLYT', 'FLYTExpress',
+		'FlytExpressUSDirectline', 'FourPX', 'FourPXCHINA', 'FourPXExpress', 'FourPXLTD', 'FTFT',
+		'FulfilExpressAccStation', 'FulfilExpresseForCity', 'FulfilExpressEverydaySource',
+		'FulfilExpressiTrimming', 'GLS', 'HDUSA', 'Hermes', 'HomeDeliveryNetwork', 'HongKongPost',
+		'HUNTEREXPRESS', 'iLoxx', 'IndiaPost', 'IndonesiaPost', 'Interlink', 'InterPost',
+		'IoInvio', 'Iparcel', 'IsraelPost', 'JapanPost', 'KIALA', 'KoreaPost', 'Landmark',
+		'LAPOSTE', 'LDSO', 'LTL', 'MALAYSIAPOST', 'MannaFreight', 'Metapack', 'MNGTurkey',
+		'MondialRelay', 'MRW', 'MSI', 'Nacex', 'NEMF', 'ODFL', 'OFFD', 'ONTRACK',
+		'OsterreichischePostAG', 'Other', 'OVNT', 'Parcelforce', 'ParcelPool', 'Philpost', 'Pilot',
+		'PITD', 'PocztaPolska', 'Pocztex', 'PosteItaliane', 'POSTITALIANO', 'PostNL',
+		'PostNordNorway', 'Prestige', 'Quantium', 'RETL', 'RoyalMail', 'RRUN', 'SAIA', 'SDA',
+		'Seur', 'SevenLSP', 'SFC', 'SFCExpress', 'SINGAPOREPOST', 'Siodemka', 'SioliandFontana',
+		'SkynetMalaysia', 'SMARTSEND', 'Sogetras', 'Spediamo', 'SpeeDee', 'StarTrack',
+		'SuntekExpressLTD', 'SwissPost', 'TELE', 'TEMANDO', 'THAILANDPOST', 'TNT', 'TNTEXPRESS',
+		'TNTPost', 'Toll', 'TPG', 'TWW', 'UBI', 'UKMail', 'UPS', 'UPSC', 'UPSMailInnovations',
+		'USFG', 'USPS', 'USPSCeP', 'USPSPMI', 'VietnamPost', 'VITR', 'WATKINS', 'Winit', 'Wise',
+		'WNdirect', 'WPX', 'YANWEN', 'Yodel', 'YRC'
+	);
+
+	/**
+	 * Names a tracking plugin stores for a carrier that are not eBay's code
+	 * for it, written as ebay_carrier() reads them: lower case, letters and
+	 * digits only (3.52.0). WooCommerce Shipment
+	 * Tracking and Advanced Shipment Tracking store a slug ("royal-mail") or
+	 * a name ("Royal Mail"), and most read as eBay's code by that rule alone:
+	 * usps, ups, fedex, dhl, dhl-global-mail, royal-mail, parcelforce,
+	 * parcel-force, hermes, yodel, dpd, australia-post, deutsche-post,
+	 * la-poste, postnl, an-post, gls and tnt. Evri is Hermes UK under its new
+	 * name. Canada Post has no eBay code, so goes as Other, as any carrier
+	 * not listed does.
+	 */
+	const CARRIER_ALIASES = array(
+		'unitedstatespostalservice' => 'USPS',
+		'dhlecommerce'              => 'DHLGlobalMail',
+		'evri'                      => 'Hermes',
+		'hermesuk'                  => 'Hermes',
+		'myhermes'                  => 'Hermes',
+		'dpduk'                     => 'DPD',
+		'auspost'                   => 'AustraliaPost',
+		'ontrac'                    => 'ONTRACK',
+	);
+
+	/**
+	 * eBay's carrier code for the carrier a tracking plugin stored (3.52.0):
+	 * the code it names, compared without regard to case once everything but
+	 * letters and digits is taken out, as from the tracking number ("Royal
+	 * Mail", "royal-mail" and "Royal Mail" with a no-break space are
+	 * RoyalMail; "DHL/Express" is DHLEXPRESS); else the code CARRIER_ALIASES
+	 * gives it; else Other - an empty one included. Never CustomCode.
+	 *
+	 * @param mixed $provider What the order's tracking meta holds.
+	 * @return string
+	 */
+	public static function ebay_carrier( $provider ) {
+		$key = strtolower( (string) preg_replace( '/[^A-Za-z0-9]/', '', is_scalar( $provider ) ? (string) $provider : '' ) );
+		foreach ( self::EBAY_CARRIERS as $code ) {
+			if ( strtolower( $code ) === $key ) {
+				return $code;
+			}
+		}
+
+		return self::CARRIER_ALIASES[ $key ] ?? 'Other';
+	}
+
+	/**
+	 * A tracking number as the Fulfillment API takes it (3.52.0): eBay's
+	 * "Only alphanumeric characters are supported for shipment tracking
+	 * numbers. Spaces, hyphens, and all other special characters are not
+	 * supported." Everything but A-Z, a-z and 0-9 taken out; '' when nothing
+	 * is left, or it is no word or number.
+	 *
+	 * @param mixed $number What the order's tracking meta holds.
+	 * @return string
+	 */
+	public static function ebay_tracking_number( $number ) {
+		return is_scalar( $number ) ? (string) preg_replace( '/[^A-Za-z0-9]/', '', (string) $number ) : '';
+	}
+
+	/**
 	 * Push tracking info to eBay when WC order is marked completed.
+	 *
+	 * Since 3.52.0 by eBay's Fulfillment API (TCGiant_Sync_API::ship_with_tracking()):
+	 * one getOrder, then a package with the tracking number - letters and
+	 * digits only (ebay_tracking_number()) - and eBay's code for the carrier
+	 * (ebay_carrier()): of every line item eBay lists when eBay holds no
+	 * package for the order; else of the line items eBay shows not started,
+	 * beside eBay's packages (the lines left out that eBay shows shipped in
+	 * part, or with no status it documents, said for the order, as info). A
+	 * package with this tracking number there already is left as it is, and
+	 * the order note says so. Where the Fulfillment API can be used for the
+	 * order, a tracking number eBay already holds is never replaced: for an
+	 * order eBay shows shipped with no line left to send,
+	 * getShippingFulfillments is read, and when eBay holds another number
+	 * nothing is sent and the order note says so (add a second parcel, or
+	 * correct eBay's number, in Seller Hub); when that read fails, or its
+	 * answer may have left a number out, nothing is sent and the error says
+	 * to add the tracking in Seller Hub. Until 3.52.0 this was CompleteSale,
+	 * which eBay deprecated on 13 Nov 2026 and which replaces the number
+	 * eBay holds. It is still sent, exactly as before - the tracking number
+	 * and carrier as stored - until the Trading API goes on 2027-06-30: for
+	 * an order eBay shows shipped with no tracking number (said for the
+	 * order, as info), and when eBay's REST API cannot be used for the order
+	 * - the Fulfillment API refusing for the connection's scope, unable to
+	 * find the order, or refusing a Global Shipping Program order (said once
+	 * a UTC day); there, with eBay's tracking unread, it replaces a number
+	 * eBay holds, as before 3.52.0. A getOrder that fails otherwise sends
+	 * nothing, and the error says the order can be set to Processing and
+	 * then to Completed again later. Nothing new to set, and no reconnect.
 	 *
 	 * @param int $order_id WC Order ID.
 	 */
@@ -1665,7 +1793,10 @@ class TCGiant_Sync_Orders {
 			}
 		}
 
-		if ( empty( $tracking_number ) ) {
+		// The number as the Fulfillment API takes it: with nothing left, there
+		// is no tracking number to send.
+		$number = empty( $tracking_number ) ? '' : self::ebay_tracking_number( $tracking_number );
+		if ( '' === $number ) {
 			TCGiant_Sync_Logger::log( sprintf(
 				'Order #%d: No tracking number found. Skipping eBay tracking push.',
 				$order_id
@@ -1687,17 +1818,100 @@ class TCGiant_Sync_Orders {
 			return;
 		}
 
-		// CompleteSale marks the buyer's order shipped on eBay and sends them
-		// the tracking number. A staging copy completing a test order would
-		// tell a real buyer their parcel was on its way. Refused here, before
-		// the request is built, so a copy notes it once rather than logging an
-		// error for every order it completes.
+		// The push marks the buyer's order shipped on eBay and sends them the
+		// tracking number. A staging copy completing a test order would tell a
+		// real buyer their parcel was on its way. Refused here, before any
+		// request - getOrder included - so a copy notes it once rather than
+		// logging an error for every order it completes.
 		$blocked = TCGiant_Sync_Environment::write_block();
 		if ( $blocked ) {
 			TCGiant_Sync_Environment::note_blocked( sprintf( 'Tracking for order #%d', $order_id ), $blocked );
 			return;
 		}
 
+		$api     = TCGiant_Sync_API::instance();
+		$carrier = self::ebay_carrier( $tracking_carrier );
+		$stored  = is_scalar( $tracking_carrier ) ? (string) $tracking_carrier : '';
+		/* translators: 1: eBay's code for the carrier, 2: the carrier as the order's tracking stored it. */
+		$shown   = '' === $stored || $stored === $carrier ? $carrier : sprintf( __( '%1$s, from "%2$s"', 'tcgiant-sync' ), $carrier, $stored );
+		$left    = 0;
+		$result  = $api->ship_with_tracking( (string) $ebay_order_id, $number, $carrier, $left );
+
+		if ( is_wp_error( $result ) && in_array( $result->get_error_code(), array( 'use_complete_sale', 'shipped_on_ebay' ), true ) ) {
+			$this->push_tracking_with_complete_sale( $order, $order_id, $ebay_order_id, $tracking_number, $tracking_carrier, $result );
+		} elseif ( is_wp_error( $result ) && 'tracking_on_ebay' === $result->get_error_code() ) {
+			// eBay shows the order shipped with another tracking number, which
+			// CompleteSale would replace: nothing sent, eBay's (up to three) said.
+			$data = $result->get_error_data();
+			$held = implode( ', ', array_slice( is_array( $data ) && isset( $data['numbers'] ) ? (array) $data['numbers'] : array(), 0, 3 ) );
+			$order->add_order_note( sprintf(
+				/* translators: 1: the tracking number eBay holds for the order (up to three, separated by commas), 2: the order's own tracking number, which was not sent. */
+				__( 'eBay already shows this order shipped with tracking number %1$s, so %2$s was not sent. To add a second parcel, or to correct eBay\'s number, use Seller Hub.', 'tcgiant-sync' ),
+				$held, $number
+			) );
+			TCGiant_Sync_Logger::log( sprintf(
+				'Order #%d: eBay already shows this order shipped with tracking number %s, so %s was not sent: CompleteSale would have replaced it.',
+				$order_id, $held, $number
+			) );
+		} elseif ( is_wp_error( $result ) ) {
+			TCGiant_Sync_Logger::error( sprintf(
+				'Order #%d: Failed to push tracking to eBay — %s',
+				$order_id, $result->get_error_message()
+			) );
+		} elseif ( 'already' === $result ) {
+			$order->add_order_note( sprintf(
+				/* translators: 1: the tracking number, 2: eBay's code for the carrier (and the carrier as stored, when it differs). */
+				__( 'Tracking already on eBay: %1$s (%2$s)', 'tcgiant-sync' ),
+				$number, $shown
+			) );
+			TCGiant_Sync_Logger::log( sprintf(
+				'Order #%d: Tracking already on eBay (%s), so nothing was sent.',
+				$order_id, $number
+			) );
+		} else {
+			$order->add_order_note( sprintf(
+				/* translators: 1: the tracking number, 2: the carrier (eBay's code, and the carrier as stored when it differs). */
+				__( 'Tracking pushed to eBay: %s (%s)', 'tcgiant-sync' ),
+				$number, $shown
+			) );
+			TCGiant_Sync_Logger::log( sprintf(
+				'Order #%d: Tracking pushed to eBay (%s) (%s).',
+				$order_id, $number, 'added' === $result ? 'Fulfillment API, an additional package' : 'Fulfillment API'
+			), 'success' );
+			if ( $left > 0 ) {
+				TCGiant_Sync_Logger::log( sprintf(
+					'Order #%d: %d line item(s) that eBay shows shipped in part, or with no status it documents, were left out of the additional package.',
+					$order_id, $left
+				) );
+			}
+		}
+	}
+
+	/**
+	 * The tracking push by CompleteSale, as every version before 3.52.0 sent
+	 * it: the tracking number and the carrier exactly as stored (Other when
+	 * there is none), the order note and the log line as they were, the
+	 * error named. A Trading call: counted against the day's calls, and past
+	 * the soft ceiling (TCGiant_Sync_API::bypasses_soft_ceiling()). Only for
+	 * ship_with_tracking()'s two answers ($why): 'shipped_on_ebay', an order
+	 * eBay shows shipped with no line left to send and no tracking number on
+	 * it (CompleteSale replaces the number eBay holds, so an order with one
+	 * never comes here), said for the order, as info; and
+	 * 'use_complete_sale', the Fulfillment API refusing for the scope, unable
+	 * to find the order, or refusing a Global Shipping Program order, said
+	 * once a UTC day. Each said after CompleteSale is sent. Goes when the
+	 * Trading API goes: then an order eBay shows shipped gets an order note
+	 * asking for the number in Seller Hub.
+	 *
+	 * @param WC_Order|object $order            The order.
+	 * @param int             $order_id         Its ID.
+	 * @param string          $ebay_order_id    eBay's order ID.
+	 * @param string          $tracking_number  The tracking number as stored.
+	 * @param string          $tracking_carrier The carrier as stored.
+	 * @param WP_Error        $why              The Fulfillment API's refusal.
+	 * @return void
+	 */
+	private function push_tracking_with_complete_sale( $order, $order_id, $ebay_order_id, $tracking_number, $tracking_carrier, WP_Error $why ) {
 		$api = TCGiant_Sync_API::instance();
 		$xml = '
 <OrderID>' . esc_attr( $ebay_order_id ) . '</OrderID>
@@ -1711,18 +1925,31 @@ class TCGiant_Sync_Orders {
 
 		$result = $api->trading_api_request( 'CompleteSale', $xml );
 
+		if ( 'shipped_on_ebay' === $why->get_error_code() ) {
+			TCGiant_Sync_Logger::log( sprintf(
+				'Order #%d: eBay already shows this order shipped, or being shipped, so its tracking number was sent with CompleteSale, as before 3.52.0.',
+				$order_id
+			) );
+		} else {
+			TCGiant_Sync_API::say_once_a_day( self::TRACKING_FALLBACK_NOTED_OPTION, sprintf(
+				'eBay\'s Fulfillment API would not take tracking for order #%d (%s), so it was sent with CompleteSale, the Trading call it replaces.',
+				$order_id, $why->get_error_message()
+			) );
+		}
+
 		if ( is_wp_error( $result ) ) {
 			TCGiant_Sync_Logger::error( sprintf(
-				'Order #%d: Failed to push tracking to eBay — %s',
+				'Order #%d: Failed to push tracking to eBay — CompleteSale: %s',
 				$order_id, $result->get_error_message()
 			) );
 		} else {
 			$order->add_order_note( sprintf(
+				/* translators: 1: the tracking number, 2: the carrier (as the order's tracking stored them; Other when there is none). */
 				__( 'Tracking pushed to eBay: %s (%s)', 'tcgiant-sync' ),
 				$tracking_number, $tracking_carrier ?: 'Other'
 			) );
 			TCGiant_Sync_Logger::log( sprintf(
-				'Order #%d: Tracking pushed to eBay (%s).',
+				'Order #%d: Tracking pushed to eBay (%s) (CompleteSale).',
 				$order_id, $tracking_number
 			), 'success' );
 		}

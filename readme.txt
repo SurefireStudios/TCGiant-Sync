@@ -4,7 +4,7 @@ Tags: ebay, woocommerce, sync, inventory, tcg
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 3.51.0
+Stable tag: 3.52.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -152,6 +152,12 @@ TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It
 7. Category auto-suggestion pills from product title.
 
 == Changelog ==
+
+= 3.52.0 - 2026-12-08 =
+* CHANGE: Tracking numbers now go back to eBay through eBay's Fulfillment API, not the old Trading call (CompleteSale), which eBay is retiring with the rest of its Trading API on 30 June 2027. When you mark an eBay order Completed with a tracking number, eBay gets it as before and the buyer sees it: for every item in the order when eBay has no shipment for it yet.
+* NOTE: Where eBay's new API can be used for the order, a tracking number eBay already holds for it is never replaced. If eBay still shows some items of the order unshipped, your tracking number goes to eBay as another package for those items, beside eBay's. If eBay already shows every item shipped with a tracking number (a label you bought on eBay, say), yours isn't sent, and the order note says so: to add a second parcel, or to correct eBay's number, use Seller Hub. If eBay shows every item shipped with no tracking number (marked as shipped in Seller Hub, say), your tracking number goes the old way, as before, until eBay retires it. If eBay's tracking numbers for such an order can't be read, nothing is sent, and the log says to add the tracking in Seller Hub. If eBay already has your tracking number for the order (you completed the order twice, say), nothing is sent again, and the order note says so.
+* NOTE: eBay takes tracking numbers in letters and digits only, so spaces, hyphens and other marks are left out of what is sent ("RM 1234 5678 GB" goes as "RM12345678GB"). The carrier goes by eBay's own name for it ("Royal Mail" as RoyalMail); a carrier eBay does not list goes as "Other", and the order note shows what you stored beside it.
+* NOTE: Nothing to set, no reconnect, and it does not count as one of your site's daily eBay calls. If eBay's new API can't be used for the order - eBay refuses it for your connection's permissions, cannot find the order there, or will not take a Global Shipping Program order this way - the tracking goes the old way, exactly as before 3.52.0, and the log says so once a day; the old way can't look for a tracking number eBay holds first, so, as before 3.52.0, yours takes its place. If eBay may have taken the tracking already (it stopped answering, say), the order is read from eBay again rather than the tracking being sent the old way as well. If the order can't be read from eBay at all (eBay not answering, say), nothing is sent, and the log says so: later, set the order to Processing and then to Completed again, or add the tracking in Seller Hub.
 
 = 3.51.0 - 2026-12-04 =
 * CHANGE: eBay retires its Trading API, which TCGiant Sync uses for most of its work, on 30 June 2027. Two of its calls go now, needing nothing new from your eBay connection: whether your eBay Out-of-Stock control is on is now asked of eBay's Account API, and the text sent for a product with no UPC, EAN or ISBN ("Does not apply", in the listing site's language) comes from eBay's own published list, with no call at all.
@@ -1807,6 +1813,9 @@ TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It
 * Marketplace Account Deletion notification support.
 
 == Upgrade Notice ==
+
+= 3.52.0 =
+Tracking now goes to eBay by its Fulfillment API (the Trading API retires in June 2027). Where it can be used, an order eBay shows shipped with a tracking number keeps it: yours isn't sent, and a note says so. Shipped with none, or the new API unusable: the old call, as before. No reconnect.
 
 = 3.51.0 =
 Two eBay calls move off eBay's Trading API, which eBay retires in June 2027: the Out-of-Stock question now goes to eBay's Account API, and the text for a product with no UPC, EAN or ISBN comes from eBay's own list. Nothing to set, no reconnect.

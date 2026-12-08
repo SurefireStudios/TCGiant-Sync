@@ -462,6 +462,10 @@ function wp_remote_request( $url, $args ) {
 	if ( 'GET' === $method && false !== strpos( $path, 'inventory_item/' ) ) {
 		return array( 'headers' => array(), 'response' => array( 'code' => 200 ), 'body' => json_encode( array( 'sku' => 'SKU-1', 'availability' => array( 'shipToLocationAvailability' => array( 'quantity' => 5 ) ) ) ) );
 	}
+	// The tracking push's getOrder (3.52.0): one line, nothing shipped yet.
+	if ( 'GET' === $method && 0 === strpos( $path, 'sell/fulfillment/v1/order/' ) ) {
+		return array( 'headers' => array(), 'response' => array( 'code' => 200 ), 'body' => json_encode( array( 'orderId' => '12-34567-89012', 'lineItems' => array( array( 'lineItemId' => '10000000501', 'quantity' => 1 ) ) ) ) );
+	}
 	return array( 'headers' => array(), 'response' => array( 'code' => 'GET' === $method ? 200 : 204 ), 'body' => 'GET' === $method ? '{}' : '' );
 }
 function wp_remote_retrieve_response_code( $r ) { return $r['response']['code'] ?? ''; }
@@ -1107,7 +1111,8 @@ check( 'a completed order on a copy does not mark the buyer\'s order shipped', $
 check( '  nor note that it did', $track['notes'] ?? null, array() );
 check( '  two orders, one warning, no errors', array( $track['warnings'] ?? null, $track['errors'] ?? null ), array( 1, 0 ) );
 $track = site( 'tracking' );
-check( 'control: the live shop sends CompleteSale', $track['wire'] ?? null, array( 'CompleteSale', 'CompleteSale' ) );
+check( 'control: the live shop sends the tracking (3.52.0: getOrder, then createShippingFulfillment, in place of CompleteSale)', $track['wire'] ?? null, array( 'GET sell/fulfillment/v1/order/12-34567-89012', 'POST sell/fulfillment/v1/order/12-34567-89012/shipping_fulfillment', 'GET sell/fulfillment/v1/order/12-34567-89012', 'POST sell/fulfillment/v1/order/12-34567-89012/shipping_fulfillment' ) );
+check( '  and notes it, each time', $track['notes'] ?? null, array( 'Tracking pushed to eBay: RM123456789GB (RoyalMail, from "Royal Mail")', 'Tracking pushed to eBay: RM123456789GB (RoyalMail, from "Royal Mail")' ) );
 
 echo "\n\"THIS IS MY LIVE SHOP\" - THE REAL BUTTON\n" . str_repeat( '=', 132 ) . "\n";
 

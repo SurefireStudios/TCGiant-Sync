@@ -261,6 +261,14 @@ class TCGiant_Sync_Runtime {
 require $ROOT . '/includes/class-tcgiant-sync-entitlements.php';
 require $ROOT . '/includes/class-tcgiant-sync-limit-held.php';
 require $ROOT . '/includes/class-tcgiant-sync-license.php';
+// Lemon Squeezy's sunset (LS_FALLBACK_UNTIL, 2027-04-01) pinned far ahead,
+// so the harness runs the same whatever the clock says; L13 tests the
+// sunset itself (fix round 3 of 3.52.0, review 3's finding 4).
+$tcg_until = new ReflectionProperty( 'TCGiant_Sync_License', 'ls_fallback_until' );
+if ( PHP_VERSION_ID < 80100 ) {
+	$tcg_until->setAccessible( true );
+}
+$tcg_until->setValue( null, gmmktime( 0, 0, 0, 1, 1, 2100 ) );
 
 const KEY  = '38b1460a-5104-4067-a91d-77b872934d51';
 const INST = '47596ad9-a811-4ebf-ac8a-03fc7b6d2a17';

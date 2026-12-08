@@ -212,7 +212,7 @@ function policies( $shipping, $return, $payment ) {
 		. '<SellerPaymentProfile><PaymentProfileID>' . $payment . '</PaymentProfileID><PaymentProfileName>Pay</PaymentProfileName></SellerPaymentProfile></SellerProfiles>';
 }
 
-$common = '<Currency>USD</Currency><Site>US</Site><ListingDetails><StartTime>2026-01-05T10:00:00.000Z</StartTime><EndTime>2026-12-05T10:00:00.000Z</EndTime></ListingDetails>';
+$common = '<Currency>USD</Currency><Site>US</Site><ListingDetails><StartTime>2026-01-05T10:00:00.000Z</StartTime><EndTime>2099-12-05T10:00:00.000Z</EndTime></ListingDetails>';
 
 $CARD = '<ItemID>256100000001</ItemID><Title>Charizard Holo PSA 10</Title><SKU>CHZ-PSA10</SKU>' . $common
 	. '<Quantity>1</Quantity><ListingType>FixedPriceItem</ListingType><ListingDuration>GTC</ListingDuration>'

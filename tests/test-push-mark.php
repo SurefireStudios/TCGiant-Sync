@@ -334,7 +334,7 @@ check( '  the shop\'s own listing, made by its push: its Updates follow the shop
 check( '  eBay\'s own values not recorded by the link, which no Update of it reads: its next full read records them', meta( 701, '_ebay_live' ), null );
 
 // Its next change: found by its item number, as any linked product.
-$EBAY['items']['960068033342']['ListingDetails']['EndTime'] = '2027-01-01T09:15:00.000Z';
+$EBAY['items']['960068033342']['ListingDetails']['EndTime'] = '2099-01-01T09:15:00.000Z';
 $EBAY['get_items'] = array();
 $LOG = array();
 delta();

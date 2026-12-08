@@ -23,7 +23,10 @@
  * Stop.
  *
  * Byte-identity: the order import's GetOrders (CreateTime) and the tracking
- * push's CompleteSale, whatever the two settings say.
+ * push's CompleteSale, whatever the two settings say. Since 3.52.0 the
+ * tracking push goes by eBay's Fulfillment API (getOrder, then
+ * createShippingFulfillment; tests/test-tracking-fulfillment.php), so these
+ * checks read its POST where they read the CompleteSale, its body pinned.
  *
  * Erased orders (3.49.1): the feedback note and log line name the order,
  * never the buyer, and no note or log line of the follow-through names a
@@ -117,20 +120,7 @@ function import_body_729b184( $body ) {
 </Pagination>';
 }
 
-/** The tracking push's body as 729b184 built it. */
-function tracking_body_729b184( $order_id, $number, $carrier ) {
-	return '
-<OrderID>' . $order_id . '</OrderID>
-<Shipment>
-<ShipmentTrackingDetails>
-<ShipmentTrackingNumber>' . $number . '</ShipmentTrackingNumber>
-<ShippingCarrierUsed>' . $carrier . '</ShippingCarrierUsed>
-</ShipmentTrackingDetails>
-</Shipment>
-<Shipped>true</Shipped>';
-}
-
-/** The tracking bodies sent. */
+/** The tracking bodies sent: CompleteSale's, which since 3.52.0 the tracking push sends only as its fallback (tests/test-tracking-fulfillment.php pins that body, 729b184's). */
 function tracking_bodies() {
 	$out = array();
 	foreach ( $GLOBALS['BODIES']['CompleteSale'] ?? array() as $b ) {
@@ -139,6 +129,26 @@ function tracking_bodies() {
 		}
 	}
 	return $out;
+}
+
+/** The tracking push's Fulfillment API POSTs (3.52.0): each one's path under the order, and its body. */
+function fulfil_posts() {
+	$out = array();
+	foreach ( $GLOBALS['REST'] as $r ) {
+		if ( 'POST' === $r['args']['method'] ) {
+			$out[] = preg_replace( '#^https://api\.ebay\.com/sell/fulfillment/v1/order/[^/]+/#', '', $r['url'] ) . ' ' . $r['args']['body'];
+		}
+	}
+	return $out;
+}
+
+/** createShippingFulfillment for an order of the world's (3.52.0): every line, each of quantity 1, then the carrier and the number. */
+function fulfil_post( $ebay_id, $number, $carrier ) {
+	$lines = array();
+	foreach ( $GLOBALS['EBAY'][ $ebay_id ]['lines'] as $l ) {
+		$lines[] = '{"lineItemId":"1' . $l['tx'] . '","quantity":1}';
+	}
+	return 'shipping_fulfillment {"lineItems":[' . implode( ',', $lines ) . '],"shippingCarrierCode":"' . $carrier . '","trackingNumber":"' . $number . '"}';
 }
 
 echo "\n  Feedback: Off sends nothing\n";
@@ -232,7 +242,7 @@ $o->update_meta_data( '_tracking_number', '1Z5' );
 $AS_THROWS = true;
 $o->update_status( 'completed' );
 $AS_THROWS = false;
-check( '  and as an order is completed: Completed, its tracking pushed, the error logged', array( $o->get_status(), count( tracking_bodies() ), log_count( 'could not be queued for feedback' ) ), array( 'completed', 1, 1 ) );
+check( '  and as an order is completed: Completed, its tracking pushed (3.52.0: by the Fulfillment API), the error logged', array( $o->get_status(), count( fulfil_posts() ), log_count( 'could not be queued for feedback' ) ), array( 'completed', 1, 1 ) );
 
 echo "\n  Feedback: When the order is marked Completed here\n";
 
@@ -245,10 +255,10 @@ $o->update_meta_data( '_tracking_number', '1Z999AA10123456784' );
 $o->update_meta_data( '_tracking_provider', 'UPS' );
 reset_calls();
 $o->update_status( 'completed' );
-check( 'marked Completed: the tracking push goes as before, its body 729b184\'s', tracking_bodies(), array( tracking_body_729b184( '03-00001-00001', '1Z999AA10123456784', 'UPS' ) ) );
+check( 'marked Completed: the tracking push goes (3.52.0: getOrder, then createShippingFulfillment, no CompleteSale)', array( fulfil_posts(), tracking_bodies() ), array( array( fulfil_post( '03-00001-00001', '1Z999AA10123456784', 'UPS' ) ), array() ) );
 check( '  and the order is queued for feedback, a call of its own later', array( isset( get_option( $F::QUEUE_OPTION, array() )[ $o->get_id() ] ), count( feedback_bodies() ) ), array( true, 0 ) );
 play_feedback();
-check( '  the run sends one CompleteSale of feedback alone', array( count( feedback_bodies() ), count( tracking_bodies() ), fb_state( $o ) ), array( 1, 1, 'left' ) );
+check( '  the run sends one CompleteSale of feedback alone', array( count( feedback_bodies() ), count( fulfil_posts() ), count( tracking_bodies() ), fb_state( $o ) ), array( 1, 1, 0, 'left' ) );
 $o->update_status( 'processing' );
 $o->update_status( 'completed' );
 play_feedback();
@@ -628,7 +638,7 @@ $o->update_meta_data( '_tracking_number', '1Z1' );
 roomy( array( 'global_calls' => 40000 ) );
 $o->update_status( 'completed' );
 play_feedback( 1 );
-check( 'past the soft ceiling: the tracking push still goes, feedback does not', array( count( tracking_bodies() ), count( feedback_bodies() ) ), array( 1, 0 ) );
+check( 'past the soft ceiling: the tracking push still goes (3.52.0: the Fulfillment API is not held), feedback does not', array( count( fulfil_posts() ), count( feedback_bodies() ) ), array( 1, 0 ) );
 
 shop( array( 'feedback_buyers' => 'completed' ) );
 $a = stored_order( ebay( array( 'id' => '11-00011-00001' ) ) );
@@ -1073,7 +1083,7 @@ foreach ( array( array( 'off', '1' ), array( 'paid', '1' ), array( 'completed', 
 	$o->update_meta_data( '_tracking_number', '9400100000000000000000' );
 	$o->update_meta_data( '_tracking_provider', 'USPS' );
 	$o->update_status( 'completed' );
-	check( 'feedback ' . $combo[0] . ', refunds ' . ( '1' === $combo[1] ? 'on' : 'off' ) . ': the import\'s GetOrders and the tracking CompleteSale are 729b184\'s', array( inner( 'GetOrders', $BODIES['GetOrders'][0] ) === import_body_729b184( $BODIES['GetOrders'][0] ), tracking_bodies() ), array( true, array( tracking_body_729b184( '30-00001-00001', '9400100000000000000000', 'USPS' ) ) ) );
+	check( 'feedback ' . $combo[0] . ', refunds ' . ( '1' === $combo[1] ? 'on' : 'off' ) . ': the import\'s GetOrders is 729b184\'s; the tracking push 3.52.0\'s, no CompleteSale', array( inner( 'GetOrders', $BODIES['GetOrders'][0] ) === import_body_729b184( $BODIES['GetOrders'][0] ), fulfil_posts(), tracking_bodies() ), array( true, array( fulfil_post( '30-00001-00001', '9400100000000000000000', 'USPS' ) ), array() ) );
 }
 
 echo "\n  Erased orders (3.49.1): notes and log lines name the order, never the buyer\n";
