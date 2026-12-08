@@ -4,7 +4,7 @@ Tags: ebay, woocommerce, sync, inventory, tcg
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 3.52.0
+Stable tag: 3.53.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -152,6 +152,12 @@ TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It
 7. Category auto-suggestion pills from product title.
 
 == Changelog ==
+
+= 3.53.0 - 2026-12-08 =
+* NEW: Unlinking a product from an eBay listing that is still live now warns you first: the listing stays for sale on eBay (End Listing stops it). While it is live, that product is not pushed as a new listing: the push asks eBay first (one of your daily eBay calls) and is refused until the listing has ended or is linked again, or, if eBay can't be asked, until it can. If eBay has relisted it (Relist in Seller Hub, say), the push is refused too and names the new listing: link the product to that one, or end it. The product's eBay Listing tab names the listing (the relist, once a push has found one) and fills in its number to link it back; Verify says so too.
+* NOTE: Products unlinked before 3.53.0 are not covered: they don't know which listing they were unlinked from.
+* NEW: Each sold item's bin now shows under it on WooCommerce's order screen, as it was when it sold (older orders show the bin now, marked "(now)"), and on the Listings screen's Sold view; only you see it. "Bin Location Field" (Settings, Import Settings, beside "eBay SKU Maps To") says which product field holds your bins: TCGiant's BIN field unless you choose another. If your bins are in another plugin's field, choose it here.
+* FIX: The order screen no longer shows TCGiant Sync's own bookkeeping under each item, and an eBay order's item number reads "eBay item number".
 
 = 3.52.0 - 2026-12-08 =
 * CHANGE: Tracking numbers now go back to eBay through eBay's Fulfillment API, not the old Trading call (CompleteSale), which eBay is retiring with the rest of its Trading API on 30 June 2027. When you mark an eBay order Completed with a tracking number, eBay gets it as before and the buyer sees it: for every item in the order when eBay has no shipment for it yet.
@@ -1813,6 +1819,9 @@ TCGiant Sync is optimized for trading card game (TCG) collectibles and coins. It
 * Marketplace Account Deletion notification support.
 
 == Upgrade Notice ==
+
+= 3.53.0 =
+Unlinking a product from a live eBay listing now warns you, and that product is not pushed as a new listing while the old one is still live on eBay (link it back, or end it first). Each sold item's bin shows on the order screen; choose your bin field in Settings.
 
 = 3.52.0 =
 Tracking now goes to eBay by its Fulfillment API (the Trading API retires in June 2027). Where it can be used, an order eBay shows shipped with a tracking number keeps it: yours isn't sent, and a note says so. Shipped with none, or the new API unusable: the old call, as before. No reconnect.

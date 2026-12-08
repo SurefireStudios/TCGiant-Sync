@@ -9408,6 +9408,11 @@ class TCGiant_Sync_Inventory {
 		$status = 'Ended' === ( $facts['status'] ?? '' ) ? 'Ended' : 'Active';
 
 		update_post_meta( $product_id, '_ebay_item_id', $new_item_id );
+		// Linked to the relist: an Unlink the product was given is over
+		// (3.53.0). The key is TCGiant_Sync_Listing_Link::UNLINKED_META's.
+		if ( ! empty( get_post_meta( $product_id, '_ebay_unlinked_from', true ) ) ) {
+			delete_post_meta( $product_id, '_ebay_unlinked_from' );
+		}
 		// The same key a push writes when it replaces an ended listing, so the
 		// two kinds of relist read back alike.
 		update_post_meta( $product_id, '_ebay_previous_item_id', $old_item_id );

@@ -602,6 +602,11 @@ class TCGiant_Sync_DB {
 
 		if ( ! empty( $row['ebay_item_id'] ) ) {
 			update_post_meta( $product_id, '_ebay_item_id', $row['ebay_item_id'] );
+			// Linked: an Unlink the product was given is over (3.53.0). The
+			// key is TCGiant_Sync_Listing_Link::UNLINKED_META's.
+			if ( ! empty( get_post_meta( $product_id, '_ebay_unlinked_from', true ) ) ) {
+				delete_post_meta( $product_id, '_ebay_unlinked_from' );
+			}
 		}
 		if ( ! empty( $row['listing_type'] ) ) {
 			update_post_meta( $product_id, '_ebay_listing_type', $row['listing_type'] );

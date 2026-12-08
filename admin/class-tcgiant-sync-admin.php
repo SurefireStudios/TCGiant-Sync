@@ -34,6 +34,12 @@ if ( ! class_exists( 'TCGiant_Sync_Stock_Buffer', false ) ) {
 	require_once dirname( __DIR__ ) . '/includes/class-tcgiant-sync-stock-buffer.php';
 }
 
+// "Bin Location Field" on the Settings screen, and the bin on the Listings
+// screen's Sold view (3.53.0).
+if ( ! class_exists( 'TCGiant_Sync_Bin_Location', false ) ) {
+	require_once dirname( __DIR__ ) . '/includes/class-tcgiant-sync-bin-location.php';
+}
+
 /**
  * TCGiant_Sync_Admin class
  */
@@ -97,6 +103,10 @@ class TCGiant_Sync_Admin {
 			// "Show eBay's condition on products" (3.50.0,
 			// TCGiant_Sync_Mapper::CONDITION_ATTRS_SETTING).
 			'import_condition_attrs',
+			// "Bin Location Field", and the key typed for its "Another
+			// field", which is read with it and never stored (3.53.0,
+			// TCGiant_Sync_Bin_Location::SETTING and TYPED_SETTING).
+			'bin_location_field', 'bin_location_field_typed',
 		),
 		'export' => array(
 			'export_category_id', 'export_category_name', 'export_category_typed', 'export_condition_type', 'export_grader_id', 'export_grade_value',
@@ -1080,6 +1090,32 @@ class TCGiant_Sync_Admin {
 
 		$was = get_post_meta( $product_id, '_ebay_item_id', true );
 
+		// Whether the listing is still live, judged from what the product
+		// holds as the products list judges it, with no call to eBay (3.53.0).
+		// A product unlinked from a live listing is pushed as a new listing
+		// only once that one has ended, or is linked to a product again:
+		// what it was unlinked from is kept for the push to ask eBay about
+		// (TCGiant_Sync_Listing_Link::UNLINKED_META). Not when another
+		// product is still linked to the listing - a copy made before
+		// copies were kept from it, whose Unlink is what the button was for.
+		$unlinked_from = null;
+		if ( '' !== (string) $was ) {
+			$live = ! self::listing_has_ended(
+				$was,
+				get_post_meta( $product_id, '_ebay_listing_status', true ),
+				get_post_meta( $product_id, '_ebay_end_time', true ),
+				get_post_meta( $product_id, '_ebay_listing_duration', true ),
+				get_post_meta( $product_id, '_ebay_listing_type', true )
+			);
+			if ( $live && ! TCGiant_Sync_Listing_Link::find_products_sharing_item_id( $product_id, (string) $was ) ) {
+				$unlinked_from = array(
+					'item' => (string) $was,
+					'site' => (string) get_post_meta( $product_id, '_ebay_site', true ),
+					'at'   => time(),
+				);
+			}
+		}
+
 		// A push that did not finish, on a product still linked to the listing
 		// it was replacing, tells the shop to Unlink it and Link the new one.
 		// Unlink took what the push said with the rest of the link, so the Link
@@ -1118,6 +1154,11 @@ class TCGiant_Sync_Admin {
 			if ( is_array( $taken ) && $taken ) {
 				update_post_meta( $product_id, '_ebay_unlinked_sold', $taken );
 			}
+		}
+
+		// After the unlink, which took any earlier one with the rest of the link.
+		if ( null !== $unlinked_from ) {
+			update_post_meta( $product_id, TCGiant_Sync_Listing_Link::UNLINKED_META, $unlinked_from );
 		}
 
 		wp_send_json_success( array(
@@ -1404,7 +1445,8 @@ class TCGiant_Sync_Admin {
 	}
 
 	public function sanitize_settings( $input ) {
-		$sanitized = array();
+		$sanitized  = array();
+		$bin_posted = array();
 
 		// A save from one of the Settings screen's forms, which never hold the
 		// eBay tokens or the relay's key: those stay as they are stored, and
@@ -1466,8 +1508,33 @@ class TCGiant_Sync_Admin {
 					// Marketplace" is all sites, which is what a shop that
 					// never chose gets.
 					$sanitized[ $clean_key ] = TCGiant_Sync_Sites::PRIMARY === $value ? TCGiant_Sync_Sites::PRIMARY : TCGiant_Sync_Sites::ALL;
+				} elseif ( TCGiant_Sync_Bin_Location::SETTING === $clean_key || TCGiant_Sync_Bin_Location::TYPED_SETTING === $clean_key ) {
+					// "Bin Location Field" and its typed key: read together
+					// below (3.53.0). A meta key is kept as it is, not run
+					// through sanitize_text_field().
+					$bin_posted[ $clean_key ] = $value;
 				} else {
 					$sanitized[ $clean_key ] = sanitize_text_field( $value );
+				}
+			}
+
+			// "Bin Location Field" (3.53.0): the list's choice, or for
+			// "Another field" the key typed. One it cannot take is not saved -
+			// the field stays as it was - and the screen says so. The typed
+			// key itself is never stored.
+			if ( array_key_exists( TCGiant_Sync_Bin_Location::SETTING, $bin_posted ) ) {
+				$stored_now = get_option( 'tcgiant_sync_ebay_settings', array() );
+				$bin_was    = is_array( $stored_now ) && isset( $stored_now[ TCGiant_Sync_Bin_Location::SETTING ] ) && is_string( $stored_now[ TCGiant_Sync_Bin_Location::SETTING ] ) ? $stored_now[ TCGiant_Sync_Bin_Location::SETTING ] : '';
+				$bin_choice = TCGiant_Sync_Bin_Location::sanitize_choice( $bin_posted[ TCGiant_Sync_Bin_Location::SETTING ], $bin_posted[ TCGiant_Sync_Bin_Location::TYPED_SETTING ] ?? '', $bin_was );
+				if ( '' !== $bin_choice['value'] ) {
+					$sanitized[ TCGiant_Sync_Bin_Location::SETTING ] = $bin_choice['value'];
+				}
+				if ( '' !== $bin_choice['refused'] ) {
+					$refused_line = sprintf( '"Bin Location Field" was not saved: %s. It stays as it was.', $bin_choice['refused'] );
+					if ( function_exists( 'add_settings_error' ) ) {
+						add_settings_error( 'tcgiant_sync_ebay_settings', 'tcgiant_bin_location_field', esc_html( $refused_line ) );
+					}
+					TCGiant_Sync_Logger::warning( 'Settings: ' . $refused_line );
 				}
 			}
 
@@ -4436,6 +4503,11 @@ class TCGiant_Sync_Admin {
 		$product->delete_meta_data( '_ebay_push_attempt' );
 		$product->delete_meta_data( '_ebay_push_attempt_last' );
 		$product->delete_meta_data( '_ebay_unlinked_sold' );
+		// Linked again: an Unlink it was given is over (3.53.0). The key is
+		// TCGiant_Sync_Listing_Link::UNLINKED_META's.
+		if ( ! empty( $product->get_meta( '_ebay_unlinked_from' ) ) ) {
+			$product->delete_meta_data( '_ebay_unlinked_from' );
+		}
 
 		// Who made the listing (3.28.8): a push of this product when the
 		// listing carries its push mark (3.28.7), as the import's link by the
@@ -4578,6 +4650,22 @@ class TCGiant_Sync_Admin {
 			'priority' => 89,
 		);
 		return $tabs;
+	}
+
+	/**
+	 * What Unlink asks first of a product that shares its eBay listing with
+	 * another product (3.53.0), on the products list and the eBay tab alike:
+	 * the other product keeps the listing, so the Unlink keeps no mark.
+	 *
+	 * @param string $ebay_item_id The listing's item number.
+	 * @return string Plain text.
+	 */
+	private static function shared_unlink_confirm( $ebay_item_id ) {
+		return sprintf(
+			/* translators: %s: eBay item number */
+			__( "Unlink this product from eBay listing %s, which it shares with another product?\n\nThis only removes the link stored in WordPress. The eBay listing itself is NOT changed or ended.", 'tcgiant-sync' ),
+			$ebay_item_id
+		);
 	}
 	/**
 	 * Render the unified "eBay Listing" panel - combines item type, category,
@@ -5425,12 +5513,30 @@ class TCGiant_Sync_Admin {
 					<?php endif; ?>
 				</div>
 				<?php if ( empty( $ebay_item_id ) ) : ?>
+				<?php
+				// The key is TCGiant_Sync_Listing_Link::UNLINKED_META's.
+				$unlinked_from = empty( get_post_meta( $product_id, '_ebay_unlinked_from', true ) ) ? null : TCGiant_Sync_Listing_Link::unlinked_from( $product_id );
+				?>
 				<div style="margin-top:10px;padding-top:8px;border-top:1px solid #e5e5e5;">
+					<?php if ( null !== $unlinked_from ) : ?>
+					<p class="tc-unlinked-from" style="margin:0 0 6px;font-size:12px;color:#b32d2e;">
+						<?php
+						// The live listing an Unlink left on eBay (3.53.0): a push
+						// asks eBay about it first, and is refused while it is live.
+						echo esc_html( sprintf(
+							/* translators: 1: eBay item number, 2: the date it was unlinked */
+							__( 'Unlinked from eBay listing %1$s on %2$s, while it was still live. Link it back with that number, or end it on eBay before pushing this product as a new listing.', 'tcgiant-sync' ),
+							$unlinked_from['item'],
+							date_i18n( get_option( 'date_format' ), $unlinked_from['at'] )
+						) );
+						?>
+					</p>
+					<?php endif; ?>
 					<p style="margin:0 0 6px;font-size:11px;color:#666;">
 						<?php esc_html_e( 'Already listed this on eBay yourself? Pushing would create a second listing - the only thing compared is the eBay item number stored here, and this product has none. Give it that number instead and pushing will update your existing listing.', 'tcgiant-sync' ); ?>
 					</p>
 					<div style="display:flex;gap:6px;align-items:center;">
-						<input type="text" id="tc-link-item-id" autocomplete="off" placeholder="<?php esc_attr_e( 'eBay item number', 'tcgiant-sync' ); ?>" style="max-width:180px;font-size:12px;">
+						<input type="text" id="tc-link-item-id" autocomplete="off" value="<?php echo esc_attr( null !== $unlinked_from ? $unlinked_from['item'] : '' ); ?>" placeholder="<?php esc_attr_e( 'eBay item number', 'tcgiant-sync' ); ?>" style="max-width:180px;font-size:12px;">
 						<button type="button" class="button" id="tc-link-ebay-btn" data-product-id="<?php echo esc_attr( $product_id ); ?>" style="font-size:12px;padding:3px 12px;"><?php esc_html_e( 'Link to this listing', 'tcgiant-sync' ); ?></button>
 					</div>
 					<span id="tc-link-status" style="display:block;margin-top:6px;font-size:12px;color:#555;"></span>
@@ -5443,9 +5549,32 @@ class TCGiant_Sync_Admin {
 						printf( esc_html__( 'Linked to eBay listing %s.', 'tcgiant-sync' ), '<code>' . esc_html( $ebay_item_id ) . '</code>' );
 						?>
 					</span>
-					<button type="button" class="button" id="tc-unlink-ebay-btn" data-product-id="<?php echo esc_attr( $product_id ); ?>" style="font-size:11px;padding:2px 10px;margin-left:6px;"><?php esc_html_e( 'Unlink', 'tcgiant-sync' ); ?></button>
+					<?php
+					// What the Unlink button asks first (3.53.0), judged here, so
+					// the script holds no judgement of its own: a live listing is
+					// left for sale on eBay, and the product is not pushed as a new
+					// listing while it is. Not one another product shares: that
+					// one keeps it, the Unlink handler keeps no mark, and the
+					// button asks what the products list's Unlink asks.
+					if ( TCGiant_Sync_Listing_Link::find_products_sharing_item_id( $product_id, $ebay_item_id ) ) {
+						$unlink_confirm = self::shared_unlink_confirm( $ebay_item_id );
+					} elseif ( $has_ended ) {
+						$unlink_confirm = sprintf(
+							/* translators: %s: eBay item number */
+							__( 'Forget the link to eBay listing %s? The listing itself is not changed.', 'tcgiant-sync' ),
+							$ebay_item_id
+						);
+					} else {
+						$unlink_confirm = sprintf(
+							/* translators: %s: eBay item number */
+							__( 'eBay listing %s is still live. Unlinking leaves it for sale on eBay, and this product can\'t be pushed as a new listing until that listing has ended or is linked to a product again. To stop selling it, use End Listing instead. Unlink anyway?', 'tcgiant-sync' ),
+							$ebay_item_id
+						);
+					}
+					?>
+					<button type="button" class="button" id="tc-unlink-ebay-btn" data-product-id="<?php echo esc_attr( $product_id ); ?>" data-confirm="<?php echo esc_attr( $unlink_confirm ); ?>" style="font-size:11px;padding:2px 10px;margin-left:6px;"><?php esc_html_e( 'Unlink', 'tcgiant-sync' ); ?></button>
 					<p style="margin:4px 0 0;font-size:11px;color:#888;">
-						<?php esc_html_e( 'Unlinking only forgets the connection here. Your eBay listing is not changed, and pushing afterwards would create a new one.', 'tcgiant-sync' ); ?>
+						<?php esc_html_e( 'Unlinking only forgets the connection here. Your eBay listing is not changed. Pushing afterwards creates a new listing, but not while this one is still live on eBay.', 'tcgiant-sync' ); ?>
 					</p>
 					<span id="tc-link-status" style="display:block;margin-top:6px;font-size:12px;color:#555;"></span>
 				</div>
@@ -5617,7 +5746,7 @@ class TCGiant_Sync_Admin {
 			});
 			$('#tc-unlink-ebay-btn').on('click',function(){
 				var $b=$(this),$s=$('#tc-link-status');
-				if(!window.confirm('Forget the link to this eBay listing? The listing itself is not changed.')){return;}
+				if(!window.confirm($b.attr('data-confirm')||'Forget the link to this eBay listing? The listing itself is not changed.')){return;}
 				$b.prop('disabled',true);$s.css('color','#555').text('Unlinking...');
 				$.post(ajaxUrl,{action:'tcgiant_unlink_ebay',product_id:$b.data('product-id'),_ajax_nonce:nonce},function(r){
 					$b.prop('disabled',false);
@@ -5880,8 +6009,17 @@ class TCGiant_Sync_Admin {
 		if ( ! empty( $ebay_item_id ) ) {
 			$shared = TCGiant_Sync_Listing_Link::find_products_sharing_item_id( $post_id, $ebay_item_id );
 			if ( ! empty( $shared ) ) {
+				// What the button asks first comes from here (3.53.0), naming the
+				// listing; the other product keeps it, so nothing is left unlinked
+				// on eBay and no mark is kept.
+				$unlink_confirm = self::shared_unlink_confirm( $ebay_item_id );
 				echo '<button type="button" class="tc-ebay-btn tc-ebay-btn-unlink" data-product-id="' . esc_attr( $post_id ) . '" '
-					. 'title="' . esc_attr__( 'This product shares an eBay listing with another product. Unlink it so it can be listed separately. The eBay listing is not changed.', 'tcgiant-sync' ) . '">'
+					. 'data-confirm="' . esc_attr( $unlink_confirm ) . '" '
+					. 'title="' . esc_attr( sprintf(
+						/* translators: %s: eBay item number */
+						__( 'This product shares eBay listing %s with another product. Unlink it so it can be listed separately. The eBay listing is not changed.', 'tcgiant-sync' ),
+						$ebay_item_id
+					) ) . '">'
 					. '🔗 ' . esc_html__( 'Unlink from eBay', 'tcgiant-sync' ) . '</button>';
 				echo '<span class="tc-ebay-shared-warning" style="display:block;margin-top:4px;color:#b32d2e;font-size:11px;">'
 					. esc_html( sprintf(
@@ -6104,8 +6242,8 @@ class TCGiant_Sync_Admin {
 			// Unlink handler — severs the local link only, eBay is untouched.
 			$(document).on('click', '.tc-ebay-btn-unlink', function(e) {
 				e.preventDefault();
-				if (!confirm('Unlink this product from its eBay listing?\n\nThis only removes the link stored in WordPress. The eBay listing itself is NOT changed or ended.')) return;
 				var btn = $(this);
+				if (!confirm(btn.attr('data-confirm') || 'Unlink this product from its eBay listing?\n\nThis only removes the link stored in WordPress. The eBay listing itself is NOT changed or ended.')) return;
 				var productId = btn.data('product-id');
 				var statusEl = $('.tc-ebay-btn-status[data-product-id="' + productId + '"]');
 
@@ -6351,9 +6489,25 @@ class TCGiant_Sync_Admin {
 		// Build the item a push would add, and refuse what the push refuses
 		// before any call: a description over eBay's 500,000 characters.
 		$item_xml = $exporter->build_item_xml_public( $product, $settings );
+
+		// A product unlinked from a live listing (3.53.0): Verify makes
+		// nothing, so it is not refused, but says what a push would be - from
+		// the mark alone, with no call to eBay (unlinked_verify_line() reads
+		// it, and says nothing without one) - whatever else it says: after a
+		// refusal made here, after eBay's, or after its success. Asked only
+		// where the class that keeps the mark is loaded, which the line reads
+		// it through.
+		$unlinked = '';
+		if ( class_exists( 'TCGiant_Sync_Listing_Link' ) ) {
+			$unlinked = TCGiant_Sync_Exporter::unlinked_verify_line( $product_id );
+		}
+		// A refusal is shown as text (the script's .text()), so the line goes
+		// as it is; a success as HTML, so escaped (below).
+		$unlinked_said = '' !== $unlinked ? "\n" . $unlinked : '';
+
 		$too_long = $exporter->description_too_long();
 		if ( is_wp_error( $too_long ) ) {
-			wp_send_json_error( array( 'message' => $too_long->get_error_message() ) );
+			wp_send_json_error( array( 'message' => $too_long->get_error_message() . $unlinked_said ) );
 		}
 
 		// Through the call the push would add it with: VerifyAddFixedPriceItem
@@ -6380,7 +6534,7 @@ class TCGiant_Sync_Admin {
 		}
 
 		if ( is_wp_error( $result ) ) {
-			wp_send_json_error( array( 'message' => $result->get_error_message() ) );
+			wp_send_json_error( array( 'message' => $result->get_error_message() . $unlinked_said ) );
 		}
 
 		// Parse fees from normalized API response (name => amount).
@@ -6405,6 +6559,10 @@ class TCGiant_Sync_Admin {
 		$msg = '' === $warned ? __( '✅ Listing verified! No errors.', 'tcgiant-sync' ) : '⚠️ ' . $warned;
 		if ( ! empty( $fees ) ) {
 			$msg .= "\n" . __( 'Estimated fees: ', 'tcgiant-sync' ) . implode( ', ', $fees );
+		}
+		// The unlinked line (above), escaped: the page shows a success as HTML.
+		if ( '' !== $unlinked ) {
+			$msg .= "\n" . esc_html( $unlinked );
 		}
 
 		wp_send_json_success( array( 'message' => $msg, 'fees' => $fees ) );

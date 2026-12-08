@@ -192,6 +192,12 @@ final class TCGiant_Sync {
 		// other plugins.
 		TCGiant_Sync_Order_Followthrough::register();
 
+		// The bin a sold product is picked from, stored on each new order
+		// line and shown on the order screen (3.53.0). On every request: an
+		// order is made at checkout, by the REST API, by the eBay import from
+		// WP-Cron and in the admin.
+		TCGiant_Sync_Bin_Location::register();
+
 		// Initialize Job Queue.
 		TCGiant_Sync_Jobs::instance();
 

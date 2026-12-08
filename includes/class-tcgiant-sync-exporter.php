@@ -1448,6 +1448,12 @@ class TCGiant_Sync_Exporter {
 		$product->delete_meta_data( '_ebay_push_attempt' );
 		$product->delete_meta_data( '_ebay_push_attempt_last' );
 		$product->delete_meta_data( '_ebay_unlinked_sold' );
+		// Linked, by a push that made the listing or by the import's link of
+		// one: an Unlink it was given is over (3.53.0). The key is
+		// TCGiant_Sync_Listing_Link::UNLINKED_META's.
+		if ( ! empty( $product->get_meta( '_ebay_unlinked_from' ) ) ) {
+			$product->delete_meta_data( '_ebay_unlinked_from' );
+		}
 		TCGiant_Sync_Runtime::guard_loops();
 		try {
 			$product->save();
@@ -1865,6 +1871,174 @@ class TCGiant_Sync_Exporter {
 	}
 
 	/**
+	 * A push that would make a new listing for a product unlinked from a
+	 * listing that was still live (3.53.0, TCGiant_Sync_Listing_Link::
+	 * UNLINKED_META): that listing is still for sale on eBay, and a new one
+	 * would list the product twice. Asked in do_push() after the refusals
+	 * it makes from what the site holds - the push's settings, no stock, a
+	 * buffer that leaves nothing, the item specifics - so that a push
+	 * refused for one of those spends no GetItem, and before the item is
+	 * built: before a photo is uploaded or anything is sent to make the
+	 * listing. Every push of a product
+	 * runs through do_push() - the edit screen's Push, the products list's
+	 * button and bulk action, the Listings page's bulk push and Refresh coin
+	 * listings, each queued and run by process_single_push() - and its
+	 * new-listing block is the only place AddItem and AddFixedPriceItem go.
+	 *
+	 * Only for a product with no listing: one that has a listing revises or
+	 * relists it, and a link takes the mark off.
+	 *
+	 * Another product linked to that listing since has it: the mark is
+	 * forgotten, with no call (unlinked_listing_held()). Otherwise eBay is
+	 * asked once, with the GetItem Link sends (TCGiant_Sync_API::get_item(),
+	 * counted and held at the day's ceiling as any is). Active: refused.
+	 * Over, but relisted on eBay as another item (ListingDetails.
+	 * RelistedItemID - Seller Hub's Relist, an auction's own relist): the
+	 * relist is the live copy of these goods. Another product linked to the
+	 * relist has it, as above; otherwise refused, and the mark moves to the
+	 * relist - its site and time kept - so the eBay tab gives that number
+	 * and the next push asks eBay about that one. No second GetItem, and no
+	 * chain followed. Ended with no relist, or not on the account (17 or
+	 * 231, as the stock push reads them): forgotten, said, and the push goes
+	 * on. Anything else - no answer, a refusal to send, an answer that does
+	 * not say - refused until it can be asked, the mark kept.
+	 *
+	 * @param WC_Product $product The product being pushed.
+	 * @return WP_Error|null The refusal, or null to go on.
+	 */
+	private function unlinked_listing_guard( WC_Product $product ) {
+		$product_id = (int) $product->get_id();
+		// The key is TCGiant_Sync_Listing_Link::UNLINKED_META's.
+		if ( '' !== (string) get_post_meta( $product_id, '_ebay_item_id', true ) || empty( get_post_meta( $product_id, '_ebay_unlinked_from', true ) ) ) {
+			return null;
+		}
+		$mark = TCGiant_Sync_Listing_Link::unlinked_from( $product_id );
+		if ( null === $mark ) {
+			return null;
+		}
+		$item_id = $mark['item'];
+
+		if ( $this->unlinked_listing_held( $product_id, $item_id ) ) {
+			return null;
+		}
+
+		$response = TCGiant_Sync_API::instance()->get_item( $item_id );
+		$status   = '';
+		$why      = '';
+		if ( is_wp_error( $response ) ) {
+			if ( array_intersect( TCGiant_Sync_API::error_codes( $response ), array( '17', '231' ) ) ) {
+				$status = 'NotFound';
+			} else {
+				$why = $response->get_error_message();
+			}
+		} elseif ( is_array( $response ) && ! empty( $response['Item'] ) && is_array( $response['Item'] ) ) {
+			$status = TCGiant_Sync_API::scalar_value( $response['Item']['SellingStatus']['ListingStatus'] ?? '' );
+			if ( '' === $status ) {
+				$why = __( 'eBay did not say whether it is live', 'tcgiant-sync' );
+			}
+		} else {
+			$why = __( 'eBay sent nothing for it', 'tcgiant-sync' );
+		}
+
+		if ( 'Active' === $status ) {
+			return new WP_Error(
+				'unlinked_listing_live',
+				sprintf(
+					/* translators: %s: eBay item number */
+					__( 'Not pushed: this product was unlinked from eBay listing %s, which is still live on eBay, so pushing would list it twice. End that listing on eBay, or link this product back to it, then push again.', 'tcgiant-sync' ),
+					$item_id
+				)
+			);
+		}
+
+		// Over, but eBay relisted it: the relist is the live copy of these
+		// goods. One call, no chain - the mark moves to the relist, so the
+		// tab fills that number in and the next push asks eBay about it.
+		if ( is_array( $response ) && ! empty( $response['Item'] ) && is_array( $response['Item'] ) ) {
+			$relist = trim( TCGiant_Sync_API::scalar_value( $response['Item']['ListingDetails']['RelistedItemID'] ?? '' ) );
+			if ( 1 === preg_match( '/^[1-9]\d{0,18}\z/', $relist ) && $relist !== $item_id ) {
+				if ( $this->unlinked_listing_held( $product_id, $relist ) ) {
+					return null;
+				}
+				$mark['item'] = $relist;
+				update_post_meta( $product_id, '_ebay_unlinked_from', $mark );
+				return new WP_Error(
+					'unlinked_listing_relisted',
+					sprintf(
+						/* translators: 1: eBay item number unlinked from, 2: its relist */
+						__( 'Not pushed: eBay listing %1$s, which this product was unlinked from, was relisted on eBay as %2$s, so pushing could list it twice. Link this product to %2$s, or end that listing on eBay, then push again.', 'tcgiant-sync' ),
+						$item_id,
+						$relist
+					)
+				);
+			}
+		}
+		if ( '' === $status ) {
+			return new WP_Error(
+				'unlinked_listing_unknown',
+				sprintf(
+					/* translators: 1: eBay item number, 2: why eBay could not be asked */
+					__( 'Not pushed: could not check whether eBay listing %1$s, which this product was unlinked from, is still live (%2$s). Try again later.', 'tcgiant-sync' ),
+					$item_id,
+					'' !== $why ? $why : __( 'no answer', 'tcgiant-sync' )
+				)
+			);
+		}
+
+		delete_post_meta( $product_id, '_ebay_unlinked_from' );
+		TCGiant_Sync_Logger::log( sprintf(
+			'Push of WC #%1$d: eBay listing %2$s, which it was unlinked from, is no longer live (%3$s), so it is pushed as a new listing.',
+			$product_id,
+			$item_id,
+			'NotFound' === $status ? 'not on this eBay account' : $status
+		) );
+		return null;
+	}
+
+	/**
+	 * Whether another product, not in the Trash, is linked to a listing a
+	 * product was unlinked from - the listing itself, or eBay's relist of it
+	 * (3.53.0). That product has the listing now, so the mark is forgotten,
+	 * straight to the table so it is gone whatever becomes of the push, and
+	 * the push goes on. One rule for both, which change together.
+	 *
+	 * @param int    $product_id The product being pushed.
+	 * @param string $item_id    The eBay item number.
+	 * @return bool
+	 */
+	private function unlinked_listing_held( $product_id, $item_id ) {
+		if ( ! TCGiant_Sync_Listing_Link::find_products_sharing_item_id( $product_id, $item_id ) ) {
+			return false;
+		}
+		delete_post_meta( $product_id, '_ebay_unlinked_from' );
+		return true;
+	}
+
+	/**
+	 * The line Verify adds for a product unlinked from a live listing
+	 * (3.53.0): what a push would be refused for, from the mark alone - no
+	 * call to eBay. '' when there is no mark, or the product has a listing.
+	 *
+	 * @param int $product_id The product.
+	 * @return string Plain text.
+	 */
+	public static function unlinked_verify_line( $product_id ) {
+		$product_id = (int) $product_id;
+		if ( '' !== (string) get_post_meta( $product_id, '_ebay_item_id', true ) || empty( get_post_meta( $product_id, '_ebay_unlinked_from', true ) ) ) {
+			return '';
+		}
+		$mark = TCGiant_Sync_Listing_Link::unlinked_from( $product_id );
+		if ( null === $mark ) {
+			return '';
+		}
+		return sprintf(
+			/* translators: %s: eBay item number */
+			__( 'A push would be refused while eBay listing %s, which this product was unlinked from, is still live on eBay, so that it is not listed twice. End that listing on eBay, or link this product back to it.', 'tcgiant-sync' ),
+			$mark['item']
+		);
+	}
+
+	/**
 	 * Whether a push of a product makes a new listing, as far as the product
 	 * knows (3.28.5): it has no listing, or the one it has is over
 	 * (linked_listing_ended()). Otherwise it revises the live one. The push,
@@ -2100,6 +2274,17 @@ class TCGiant_Sync_Exporter {
 					implode( ', ', $missing_aspects )
 				)
 			);
+		}
+
+		// A product unlinked from a listing that was still live is not listed
+		// again while that one is (3.53.0): asked here, after the refusals
+		// above - its settings, no stock, a buffer that leaves nothing, the
+		// item specifics - so a push refused for one of those spends no
+		// GetItem; and before the item is built, so before a photo is
+		// uploaded or anything is sent to make the listing.
+		$unlinked = $this->unlinked_listing_guard( $product );
+		if ( is_wp_error( $unlinked ) ) {
+			return $unlinked;
 		}
 
 		// A product with a listing has its item built for the revise below,
@@ -3689,6 +3874,11 @@ class TCGiant_Sync_Exporter {
 
 		update_post_meta( $product_id, '_ebay_item_id', $new_id );
 		update_post_meta( $product_id, '_ebay_listing_status', 'Active' );
+		// Linked to the relist: an Unlink the product was given is over
+		// (3.53.0). The key is TCGiant_Sync_Listing_Link::UNLINKED_META's.
+		if ( ! empty( get_post_meta( $product_id, '_ebay_unlinked_from', true ) ) ) {
+			delete_post_meta( $product_id, '_ebay_unlinked_from' );
+		}
 		// What it sent of each stock (3.45.0): a figure a buffer kept below
 		// the stock is never read back as the stock.
 		if ( $this->quantities_sent ) {

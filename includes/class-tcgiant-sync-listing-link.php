@@ -40,6 +40,21 @@ class TCGiant_Sync_Listing_Link {
 	const LINK_DATED_META = '_ebay_export_pushed_at_link';
 
 	/**
+	 * The eBay listing a product was unlinked from while that listing was
+	 * still live (3.53.0): array( 'item' => Item ID, 'site' => the eBay site
+	 * it was on, or '', 'at' => when ). Written by the Unlink button only
+	 * (TCGiant_Sync_Admin::ajax_unlink_ebay()); a push that would make a new
+	 * listing for the product asks eBay about that listing first, and is
+	 * refused while it is live (TCGiant_Sync_Exporter::unlinked_listing_guard()).
+	 * Deleted wherever the product's _ebay_item_id is written - a link, by
+	 * hand or by the sync, and a push that makes a listing - and by that
+	 * guard when the old listing is linked to another product or has ended.
+	 * Those places spell the key out, as record_listing_made() does
+	 * LINK_DATED_META's. Meta only: no request reads it.
+	 */
+	const UNLINKED_META = '_ebay_unlinked_from';
+
+	/**
 	 * Single instance.
 	 *
 	 * @var TCGiant_Sync_Listing_Link|null
@@ -150,6 +165,12 @@ class TCGiant_Sync_Listing_Link {
 			'_ebay_push_attempt',
 			'_ebay_push_attempt_last',
 			'_ebay_unlinked_sold',
+			// The live listing an Unlink left on eBay (3.53.0,
+			// UNLINKED_META). A copy never carries it: the copy was not
+			// unlinked from anything, and a push of it is judged as any new
+			// product's. A later Unlink of the same product clears the old
+			// one here, before the Unlink button writes the new one.
+			self::UNLINKED_META,
 			'_ebay_auction_listed_item',
 			// What the import recorded about the auction - its bids and prices.
 			'_ebay_start_price',
@@ -247,6 +268,9 @@ class TCGiant_Sync_Listing_Link {
 			return;
 		}
 
+		// The listing the link was to, for the log (3.53.0).
+		$was = (string) get_post_meta( $product_id, '_ebay_item_id', true );
+
 		foreach ( self::listing_identity_meta_keys() as $key ) {
 			delete_post_meta( $product_id, $key );
 		}
@@ -284,11 +308,39 @@ class TCGiant_Sync_Listing_Link {
 		// disappears as soon as the conflict is resolved.
 		delete_transient( 'tcgiant_shared_item_ids' );
 
+		if ( '' !== $was ) {
+			TCGiant_Sync_Logger::log( sprintf(
+				'Product #%d %s — eBay listing %s link removed. It is now treated as not yet listed.',
+				$product_id,
+				$reason,
+				$was
+			) );
+			return;
+		}
 		TCGiant_Sync_Logger::log( sprintf(
 			'Product #%d %s — eBay listing link removed. It is now treated as not yet listed.',
 			$product_id,
 			$reason
 		) );
+	}
+
+	/**
+	 * The live listing an Unlink left on eBay for this product (3.53.0,
+	 * UNLINKED_META), or null when there is none or what is kept is not one.
+	 *
+	 * @param int $product_id Product ID.
+	 * @return array{item: string, site: string, at: int}|null
+	 */
+	public static function unlinked_from( $product_id ) {
+		$mark = get_post_meta( (int) $product_id, self::UNLINKED_META, true );
+		if ( ! is_array( $mark ) || ! isset( $mark['item'] ) || ! is_scalar( $mark['item'] ) || '' === trim( (string) $mark['item'] ) ) {
+			return null;
+		}
+		return array(
+			'item' => trim( (string) $mark['item'] ),
+			'site' => isset( $mark['site'] ) && is_scalar( $mark['site'] ) ? (string) $mark['site'] : '',
+			'at'   => isset( $mark['at'] ) ? (int) $mark['at'] : 0,
+		);
 	}
 
 	/**

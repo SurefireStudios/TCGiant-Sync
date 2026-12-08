@@ -757,6 +757,9 @@ $is_custom_cat = $current_category !== '' && ! array_key_exists( $current_catego
 						<p class="tc-hint"><?php esc_html_e( 'If your eBay SKU field contains a warehouse/shelf location (e.g., "A3-B7") rather than a product identifier, select "Bin Location" to store it as a custom field instead. Select "Both" if you want it assigned to both the WooCommerce SKU and the Bin Location field.', 'tcgiant-sync' ); ?></p>
 					</div>
 
+					<?php // Which product field holds the shop's bins, shown on orders (3.53.0, TCGiant_Sync_Bin_Location). ?>
+					<?php TCGiant_Sync_Bin_Location::render_setting( is_array( $settings ) ? $settings : array() ); ?>
+
 					<div class="tc-field">
 						<label class="tc-label" for="ebay_sku_prefix"><?php esc_html_e( 'SKU Format (Fallback)', 'tcgiant-sync' ); ?></label>
 						<select name="tcgiant_sync_ebay_settings[sku_prefix]" id="ebay_sku_prefix" class="tc-select">

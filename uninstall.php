@@ -323,6 +323,10 @@ foreach ( $tcgiant_options as $tcgiant_option ) {
 // _tcgiant_condition_attrs stays on purpose: it keeps eBay's condition out of eBay (3.50.0).
 // The order IDs an eBay account deletion's removal has left for its resume
 // (3.48.0, tcgiant_sync_mad_left_<key>) use dynamic names too, and go.
+// So does the Settings screen's list of bin fields (3.53.0,
+// tcgiant_sync_bin_fields, an hour's transient); "Bin Location Field" itself
+// is a setting, and goes with the settings. The bin stored on each order line
+// at the sale (_tcgiant_bin_location) is the shop's order data, and stays.
 // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 $wpdb->query(
 	"DELETE FROM {$wpdb->options}
@@ -342,7 +346,8 @@ $wpdb->query(
 	    OR option_name LIKE 'tcgiant_sync_followthrough_lock_%'
 	    OR option_name LIKE 'tcgiant_sync_mad_left_%'
 	    OR option_name LIKE '_transient_tcgiant_api_calls_%'
-	    OR option_name LIKE '_transient_timeout_tcgiant_api_calls_%'"
+	    OR option_name LIKE '_transient_timeout_tcgiant_api_calls_%'
+	    OR option_name IN ( '_transient_tcgiant_sync_bin_fields', '_transient_timeout_tcgiant_sync_bin_fields' )"
 );
 
 // Photos waiting to be removed with the products they belonged to. Taking
@@ -441,6 +446,15 @@ $wpdb->query(
 $wpdb->query(
 	"DELETE FROM {$wpdb->prefix}postmeta
 	 WHERE meta_key IN ( '_tcgiant_tpl_override', '_tcgiant_ebay_description', '_tcgiant_tpl_id', '_tcgiant_tpl_ver', '_tcgiant_tpl_hash_sent', '_tcgiant_content_hash', '_tcgiant_desc_hash', '_tcgiant_region_hash', '_tcgiant_tpl_item', '_tcgiant_desc_sent_at', '_tcgiant_resend_failed' )"
+);
+
+// The live eBay listing each product was unlinked from (3.53.0,
+// TCGiant_Sync_Listing_Link::UNLINKED_META), which a push of the product
+// asks eBay about before making a new listing. Only the Unlink button
+// writes it.
+$wpdb->query(
+	"DELETE FROM {$wpdb->prefix}postmeta
+	 WHERE meta_key IN ( '_ebay_unlinked_from' )"
 );
 
 // The WP-Lister notice, dismissed per user.

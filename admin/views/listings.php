@@ -421,6 +421,14 @@ $follow_labels = TCGiant_Sync_Admin::follow_action_labels();
 							<span class="edit"><a href="<?php echo esc_url( $edit_url ); ?>"><?php esc_html_e( 'Edit', 'tcgiant-sync' ); ?></a> | </span>
 							<span class="view"><a href="<?php echo esc_url( $ebay_url ); ?>" target="_blank"><?php esc_html_e( 'View on eBay', 'tcgiant-sync' ); ?> ↗</a></span>
 						</div>
+						<?php
+						// Where to pick it from (3.53.0): the product's bin now, from
+						// the field Settings names (a variable product's own).
+						$bin_now = 'Sold' === $view ? TCGiant_Sync_Bin_Location::current_value( $product_id ) : '';
+						?>
+						<?php if ( '' !== $bin_now ) : ?>
+							<span class="tc-bin-location" style="color:#666;font-size:11px;"><?php /* translators: %s: the product's bin location. */ echo esc_html( sprintf( __( 'Bin location: %s', 'tcgiant-sync' ), $bin_now ) ); ?></span>
+						<?php endif; ?>
 					</td>
 					<td>
 						<a href="<?php echo esc_url( $ebay_url ); ?>" target="_blank" title="<?php esc_attr_e( 'View on eBay', 'tcgiant-sync' ); ?>">

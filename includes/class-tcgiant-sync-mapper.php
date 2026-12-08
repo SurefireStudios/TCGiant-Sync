@@ -2316,6 +2316,11 @@ class TCGiant_Sync_Mapper {
 						if ( class_exists( 'TCGiant_Sync_Templates' ) ) {
 							TCGiant_Sync_Templates::forget_sent( $sku_product_id );
 						}
+						// Linked: an Unlink the product was given is over (3.53.0).
+						// The key is TCGiant_Sync_Listing_Link::UNLINKED_META's.
+						if ( ! empty( get_post_meta( $sku_product_id, '_ebay_unlinked_from', true ) ) ) {
+							delete_post_meta( $sku_product_id, '_ebay_unlinked_from' );
+						}
 						// Its push completed in the table with it. Left to the save
 						// below, a save that died left the product linked here and
 						// still saying its push did not finish, and the next sync
@@ -2892,6 +2897,12 @@ class TCGiant_Sync_Mapper {
 		// Set Custom Meta (including _ebay_item_id for tracking).
 		foreach ( $product_data['meta'] as $key => $val ) {
 			$product->update_meta_data( $key, $val );
+		}
+		// Linked to the listing in hand - by its number, its SKU or a push's
+		// mark: an Unlink the product was given is over (3.53.0). The key is
+		// TCGiant_Sync_Listing_Link::UNLINKED_META's.
+		if ( ! empty( $product_data['meta']['_ebay_item_id'] ) && ! empty( $product->get_meta( '_ebay_unlinked_from' ) ) ) {
+			$product->delete_meta_data( '_ebay_unlinked_from' );
 		}
 
 		// What the listing in hand shows it no longer has - never what it

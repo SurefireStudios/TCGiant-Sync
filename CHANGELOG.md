@@ -11,6 +11,7 @@ This file exists so the repository has a changelog where people look for one. It
 
 | Version | Date | Headline |
 |---|---|---|
+| [3.53.0](https://github.com/SurefireStudios/TCGiant-Sync/releases/tag/v3.53.0) | 2026-12-08 | Unlinking a product whose eBay listing is still live warns first, and the product is not pushed as a new listing while that listing, or eBay's relist of it, is still live, so it is not listed twice; each sold item's bin location shows under it on the WooCommerce order screen, from the field chosen in Settings ("Bin Location Field") |
 | [3.52.0](https://github.com/SurefireStudios/TCGiant-Sync/releases/tag/v3.52.0) | 2026-12-08 | Tracking numbers go to eBay by its Fulfillment API, off the retiring Trading API: a tracking number eBay already holds (a label bought on eBay, say) is kept, never replaced, and the order note says so. No reconnect |
 | [3.51.0](https://github.com/SurefireStudios/TCGiant-Sync/releases/tag/v3.51.0) | 2026-12-04 | Two calls off eBay's Trading API, which eBay retires in June 2027: the Out-of-Stock question goes to eBay's Account API and no longer counts as a daily eBay call; "Does not apply" comes from eBay's own list. No reconnect |
 | [3.50.0](https://github.com/SurefireStudios/TCGiant-Sync/releases/tag/v3.50.0) | 2026-12-04 | "Show eBay's condition on products" (off by default): eBay's condition and the seller's condition note on each imported product, kept up to date, never sent back to eBay |
